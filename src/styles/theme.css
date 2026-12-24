@@ -1,0 +1,51 @@
+:root {
+  /* Approved palette: Archival Slate and Tarnished Brass (one dark theme) */
+  --color-bg: #121619;
+  --color-surface: #1B2226;
+  --color-elevated: #242D33;
+  --color-text: #F2EFE9;
+  --color-muted: #A7B0B5;
+  --color-accent: #C9A25B;
+  --color-accent-text: #121619;
+  --color-border: #3D4952;
+  --color-border-control: #60717D;
+  --color-success: #7FBE9F;
+  --color-danger: #E87B6C;
+
+  /* Compatibility aliases and soft tints derived solely from approved tokens */
+  --color-surface-subtle: var(--color-surface);
+  --color-surface-hover: var(--color-elevated);
+  --color-border-strong: var(--color-border-control);
+  --color-accent-soft: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  --color-success-soft: color-mix(in srgb, var(--color-success) 14%, transparent);
+  --color-danger-soft: color-mix(in srgb, var(--color-danger) 14%, transparent);
+  --color-focus: var(--color-accent);
+
+  /* Typography */
+  --font-display: 'Newsreader', Georgia, serif;
+  --font-body: 'Atkinson Hyperlegible', 'Noto Sans Devanagari', 'Noto Sans Telugu', Verdana, sans-serif;
+  --font-heading: var(--font-display);
+
+  /* Approved scale in px: 14, 16, 20, 25, 31, 39 */
+  --text-sm: 14px;
+  --text-base: 16px;
+  --text-lg: 20px;
+  --text-xl: 25px;
+  --text-2xl: 31px;
+  --text-3xl: 39px;
+
+  /* One spacing scale (4 px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+
+  /* Measure and radius */
+  --measure: 70ch;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+}
