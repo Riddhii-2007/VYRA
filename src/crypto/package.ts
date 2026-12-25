@@ -36,7 +36,10 @@ export interface CasePackPayload {
   timestampReceipt: TimestampReceipt | null;
 }
 
+export type VerificationVerdict = 'success' | 'warning' | 'failure';
+
 export interface PackageVerificationReport {
+  verdict: VerificationVerdict;
   overallValid: boolean;
   decrypted: boolean;
   chain: ChainVerificationResult;
@@ -193,9 +196,17 @@ export async function verifyCasePackJson(
   }
 
   const removalWarning = receiptStatus === 'valid' ? null : REMOVAL_WARNING_TEXT;
-  const overallValid = chain.valid && signatureValid;
+  const overallValid =
+    chain.valid && signatureValid && receiptStatus !== 'invalid';
+
+  let verdict: VerificationVerdict = 'failure';
+  if (chain.valid && signatureValid && receiptStatus !== 'invalid') {
+    verdict =
+      signerConfirmed && receiptStatus === 'valid' ? 'success' : 'warning';
+  }
 
   return {
+    verdict,
     overallValid,
     decrypted,
     chain,
@@ -211,6 +222,7 @@ export async function verifyCasePackJson(
 
 function failReport(message: string): PackageVerificationReport {
   return {
+    verdict: 'failure',
     overallValid: false,
     decrypted: false,
     chain: {

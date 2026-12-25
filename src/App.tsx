@@ -15,20 +15,28 @@ import {
   appendChainEntry,
   hashBytes,
   verifyEvidenceChain,
+  type ChainEntryType,
   type ChainVerificationResult,
   type SealedEvidenceEntry,
 } from './crypto/chain';
 import { exportEncryptedCasePack } from './crypto/package';
-import type { DeviceSigningKeyPair } from './crypto/signing';
 import {
+  mergeReceiptAttempt,
+  selectExportableReceipt,
+} from './crypto/receiptRules';
+import type { DeviceSigningKeyPair } from './crypto/signing';
+import { verifyStoredChainAgainstSummary } from './crypto/signedSummary';
+import { createWriteQueue } from './crypto/writeQueue';
+import {
+  appendEncryptedChainEntriesWithSummary,
   initializeVault,
   isVaultInitialized,
   loadEncryptedCaseState,
   loadEncryptedChainEntries,
   loadLatestReceipt,
+  loadSignedSummary,
   resetLocalVault,
   saveEncryptedCaseState,
-  saveEncryptedChainEntries,
   saveLatestReceipt,
   unlockVault,
   type StoredReceiptRow,
@@ -48,15 +56,29 @@ type AppView = 'intro' | ScreenId | 'verify';
 
 interface UndoState {
   label: string;
-  restore: () => void;
+  restore?: () => void;
+}
+
+interface AttachedMediaMap {
+  [id: string]: {
+    fileName: string;
+    sizeBytes: number;
+    sha256: string;
+    attachedAt: string;
+  };
+}
+
+export interface AppProps {
+  /** Optional override used only by tests to simulate vault check / lock states. */
+  initialVaultState?: {
+    ready: boolean;
+    exists: boolean;
+  };
 }
 
 function buildEvidenceRecordsFromIncident(
   incident: Incident,
-  attachedMediaHashes: Record<
-    string,
-    { fileName: string; sizeBytes: number; sha256: string; attachedAt: string }
-  >
+  attachedMediaHashes: AttachedMediaMap
 ): EvidenceRecord[] {
   const messageRecords: EvidenceRecord[] = incident.messageIds
     .map((messageId, index): EvidenceRecord | null => {
@@ -128,7 +150,32 @@ function buildEvidenceRecordsFromIncident(
   return [...messageRecords, ...mediaRecords, ...realAttachedRecords];
 }
 
-export function App() {
+function deriveAccountIds(messageIds: string[]): string[] {
+  return Array.from(
+    new Set(
+      messageIds
+        .map((id) => DEMO_MESSAGES.find((m) => m.id === id))
+        .filter((item) => item && item.direction === 'incoming')
+        .map((item) => item!.accountId)
+    )
+  );
+}
+
+function deriveMediaIds(messageIds: string[]): string[] {
+  const mediaIds = new Set<string>();
+  for (const id of messageIds) {
+    const msg = DEMO_MESSAGES.find((m) => m.id === id);
+    if (!msg) {
+      continue;
+    }
+    for (const mediaId of msg.mediaIds) {
+      mediaIds.add(mediaId);
+    }
+  }
+  return Array.from(mediaIds);
+}
+
+export function App({ initialVaultState }: AppProps = {}) {
   const [view, setView] = useState<AppView>(() =>
     typeof window !== 'undefined' && window.location.hash === '#verify'
       ? 'verify'
@@ -142,7 +189,13 @@ export function App() {
   const [undoState, setUndoState] = useState<UndoState | null>(null);
 
   // Encrypted local vault & Stage 2 chain state
-  const [vaultInit, setVaultInit] = useState(false);
+  const hasIdb = typeof indexedDB !== 'undefined';
+  const [vaultReady, setVaultReady] = useState<boolean>(
+    initialVaultState ? initialVaultState.ready : !hasIdb
+  );
+  const [vaultInit, setVaultInit] = useState<boolean>(
+    initialVaultState ? initialVaultState.exists : false
+  );
   const [vaultKey, setVaultKey] = useState<CryptoKey | null>(null);
   const [signingKeyPair, setSigningKeyPair] =
     useState<DeviceSigningKeyPair | null>(null);
@@ -150,18 +203,26 @@ export function App() {
   const [vaultStatus, setVaultStatus] = useState<string | null>(null);
   const [vaultError, setVaultError] = useState<string | null>(null);
   const [sealedEntries, setSealedEntries] = useState<SealedEvidenceEntry[]>([]);
-  const sealedEntriesRef = useRef<SealedEvidenceEntry[]>([]);
-  sealedEntriesRef.current = sealedEntries;
   const [verification, setVerification] =
     useState<ChainVerificationResult | null>(null);
   const [receiptRow, setReceiptRow] = useState<StoredReceiptRow | null>(null);
   const [receiptError, setReceiptError] = useState<string | null>(null);
-  const [attachedMediaHashes, setAttachedMediaHashes] = useState<
-    Record<
-      string,
-      { fileName: string; sizeBytes: number; sha256: string; attachedAt: string }
-    >
-  >({});
+  const [attachedMediaHashes, setAttachedMediaHashes] =
+    useState<AttachedMediaMap>({});
+
+  // Refs keep queued writes consistent across rapid actions, undo, lock, and reset
+  const writeQueueRef = useRef(createWriteQueue());
+  const sealedEntriesRef = useRef<SealedEvidenceEntry[]>([]);
+  const incidentRef = useRef<Incident>(incident);
+  const attachedRef = useRef<AttachedMediaMap>(attachedMediaHashes);
+  const vaultKeyRef = useRef<CryptoKey | null>(vaultKey);
+  const signingPairRef = useRef<DeviceSigningKeyPair | null>(signingKeyPair);
+
+  sealedEntriesRef.current = sealedEntries;
+  incidentRef.current = incident;
+  attachedRef.current = attachedMediaHashes;
+  vaultKeyRef.current = vaultKey;
+  signingPairRef.current = signingKeyPair;
 
   const switchRef = useRef<HTMLButtonElement | null>(null);
   const planeRef = useRef<FlyingPlaneHandle | null>(null);
@@ -174,13 +235,27 @@ export function App() {
   }, [isLight]);
 
   useEffect(() => {
-    if (typeof indexedDB === 'undefined') {
+    if (initialVaultState || typeof indexedDB === 'undefined') {
       return;
     }
+    let cancelled = false;
     void isVaultInitialized()
-      .then((exists) => setVaultInit(exists))
-      .catch(() => setVaultInit(false));
-  }, []);
+      .then((exists) => {
+        if (!cancelled) {
+          setVaultInit(exists);
+          setVaultReady(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setVaultInit(false);
+          setVaultReady(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialVaultState]);
 
   useEffect(() => {
     const syncHash = () => {
@@ -208,7 +283,11 @@ export function App() {
     if (nextView === 'verify') {
       window.location.hash = 'verify';
     } else if (window.location.hash === '#verify') {
-      history.replaceState(null, '', window.location.pathname + window.location.search);
+      history.replaceState(
+        null,
+        '',
+        window.location.pathname + window.location.search
+      );
     }
     setView(nextView);
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -222,53 +301,127 @@ export function App() {
     planeRef.current?.triggerFlight();
   }
 
-  async function persistCaseChange(
-    nextIncident: Incident,
-    nextAttached: typeof attachedMediaHashes,
+  /**
+   * Blocks case edits while checking whether a vault exists OR while an
+   * existing vault is locked so unencrypted/unsaved changes cannot drift.
+   */
+  function ensureCanModifyCase(): boolean {
+    if (!vaultReady) {
+      const msg =
+        'Checking local vault status. Please wait a moment before making changes.';
+      setVaultError(msg);
+      setUndoState({ label: msg });
+      return false;
+    }
+    if (vaultInit && !vaultKeyRef.current) {
+      const msg =
+        'Vault is locked. Unlock your vault in Evidence before making changes.';
+      setVaultError(msg);
+      setUndoState({ label: msg });
+      return false;
+    }
+    return true;
+  }
+
+  async function runCaseWrite(params: {
+    nextIncident: Incident;
+    nextAttached: AttachedMediaMap;
     appendDraft?: {
-      entryType: 'add_message' | 'remove_message' | 'attach_media' | 'update_note';
+      entryType: Exclude<ChainEntryType, 'update_note'>;
       targetId: string;
       claimedAt: string | null;
       payload: Record<string, unknown>;
       mediaHashes?: Record<string, string | null>;
-    }
-  ) {
-    if (!vaultKey) {
-      return;
-    }
-    try {
-      await saveEncryptedCaseState(vaultKey, {
-        messageIds: nextIncident.messageIds,
-        userNote: nextIncident.userNote,
-        updatedAt: nextIncident.updatedAt,
-        attachedMediaHashes: nextAttached,
+    };
+    successLabel: string;
+    undoAction?: () => void;
+  }): Promise<boolean> {
+    const key = vaultKeyRef.current;
+    const pair = signingPairRef.current;
+
+    if (!key || !pair) {
+      // No vault exists yet: update in-memory Stage 1 state only
+      incidentRef.current = params.nextIncident;
+      attachedRef.current = params.nextAttached;
+      setIncident(params.nextIncident);
+      setAttachedMediaHashes(params.nextAttached);
+      setUndoState({
+        label: params.successLabel,
+        restore: params.undoAction,
       });
-      if (appendDraft) {
-        const currentChain = sealedEntriesRef.current;
-        const permanentId = `rec-${String(currentChain.length + 1).padStart(4, '0')}`;
-        const entry = await appendChainEntry(currentChain, {
-          id: permanentId,
-          entryType: appendDraft.entryType,
-          targetId: appendDraft.targetId,
-          claimedAt: appendDraft.claimedAt,
-          importedAt: new Date().toISOString(),
-          payload: appendDraft.payload,
-          mediaHashes: appendDraft.mediaHashes ?? {},
-        });
-        const nextChain = [...currentChain, entry];
-        sealedEntriesRef.current = nextChain;
-        await saveEncryptedChainEntries(vaultKey, nextChain);
-        setSealedEntries(nextChain);
-        setVerification(
-          await verifyEvidenceChain(nextChain, {
-            recordCount: nextChain.length,
-            latestHash: entry.recordHash,
-          })
-        );
-      }
-    } catch {
-      setVaultError('Could not save encrypted update to IndexedDB.');
+      return true;
     }
+
+    return writeQueueRef.current.enqueue(async () => {
+      const activeKey = vaultKeyRef.current;
+      const activePair = signingPairRef.current;
+      if (!activeKey || !activePair) {
+        const msg =
+          'Vault is locked. Unlock your vault in Evidence before making changes.';
+        setVaultError(msg);
+        setUndoState({ label: msg });
+        return false;
+      }
+      try {
+        // Save encrypted case state first (private note lives ONLY here)
+        await saveEncryptedCaseState(activeKey, {
+          messageIds: params.nextIncident.messageIds,
+          userNote: params.nextIncident.userNote,
+          updatedAt: params.nextIncident.updatedAt,
+          attachedMediaHashes: params.nextAttached,
+        });
+
+        if (params.appendDraft) {
+          const currentChain = sealedEntriesRef.current;
+          const permanentId = `rec-${String(currentChain.length + 1).padStart(4, '0')}`;
+          const entry = await appendChainEntry(currentChain, {
+            id: permanentId,
+            entryType: params.appendDraft.entryType,
+            targetId: params.appendDraft.targetId,
+            claimedAt: params.appendDraft.claimedAt,
+            importedAt: new Date().toISOString(),
+            payload: params.appendDraft.payload,
+            mediaHashes: params.appendDraft.mediaHashes ?? {},
+          });
+          const nextChain = [...currentChain, entry];
+
+          // Atomically append row and update signed summary in one IndexedDB transaction
+          await appendEncryptedChainEntriesWithSummary(
+            activeKey,
+            activePair,
+            [entry],
+            nextChain.length,
+            entry.recordHash
+          );
+
+          sealedEntriesRef.current = nextChain;
+          setSealedEntries(nextChain);
+          setVerification(
+            await verifyEvidenceChain(nextChain, {
+              recordCount: nextChain.length,
+              latestHash: entry.recordHash,
+            })
+          );
+        }
+
+        // Only update React UI state AFTER IndexedDB writes succeed
+        incidentRef.current = params.nextIncident;
+        attachedRef.current = params.nextAttached;
+        setIncident(params.nextIncident);
+        setAttachedMediaHashes(params.nextAttached);
+        setVaultError(null);
+        setUndoState({
+          label: params.successLabel,
+          restore: params.undoAction,
+        });
+        return true;
+      } catch {
+        const msg = 'Could not save encrypted update. Your change was not saved.';
+        setVaultError(msg);
+        setUndoState({ label: msg });
+        return false;
+      }
+    });
   }
 
   async function handleSetupVault(passphrase: string) {
@@ -277,16 +430,20 @@ export function App() {
     setVaultStatus(null);
     try {
       const { key, signingKeyPair: pair } = await initializeVault(passphrase);
+      await saveEncryptedCaseState(key, {
+        messageIds: incidentRef.current.messageIds,
+        userNote: incidentRef.current.userNote,
+        updatedAt: incidentRef.current.updatedAt,
+        attachedMediaHashes: attachedRef.current,
+      });
+      vaultKeyRef.current = key;
+      signingPairRef.current = pair;
       setVaultInit(true);
       setVaultKey(key);
       setSigningKeyPair(pair);
-      await saveEncryptedCaseState(key, {
-        messageIds: incident.messageIds,
-        userNote: incident.userNote,
-        updatedAt: incident.updatedAt,
-        attachedMediaHashes,
-      });
-      setVaultStatus('Encrypted vault created. Future changes persist after refresh.');
+      setVaultStatus(
+        'Encrypted vault created. Future changes persist after refresh.'
+      );
     } catch (err) {
       setVaultError(err instanceof Error ? err.message : 'Failed to create vault.');
     } finally {
@@ -300,47 +457,50 @@ export function App() {
     setVaultStatus(null);
     try {
       const { key, signingKeyPair: pair } = await unlockVault(passphrase);
-      const savedCase = await loadEncryptedCaseState(key);
-      const savedEntries = await loadEncryptedChainEntries(key);
-      const latestReceipt = await loadLatestReceipt();
+      const [savedCase, savedEntries, savedSummary, latestReceipt] =
+        await Promise.all([
+          loadEncryptedCaseState(key),
+          loadEncryptedChainEntries(key),
+          loadSignedSummary(),
+          loadLatestReceipt(),
+        ]);
 
+      const check = await verifyStoredChainAgainstSummary(
+        savedEntries,
+        savedSummary,
+        pair.publicKeyJwk
+      );
+
+      vaultKeyRef.current = key;
+      signingPairRef.current = pair;
+      sealedEntriesRef.current = savedEntries;
       setVaultKey(key);
       setSigningKeyPair(pair);
       setSealedEntries(savedEntries);
       setReceiptRow(latestReceipt);
+      setVerification(check);
 
       if (savedCase) {
-        const nextAccountIds = Array.from(
-          new Set(
-            savedCase.messageIds
-              .map((id) => DEMO_MESSAGES.find((m) => m.id === id))
-              .filter((msg) => msg && msg.direction === 'incoming')
-              .map((msg) => msg!.accountId)
-          )
-        );
-        const nextMediaIds = deriveMediaIds(savedCase.messageIds);
-        setIncident({
-          ...incident,
+        const nextIncident: Incident = {
+          ...incidentRef.current,
           messageIds: savedCase.messageIds,
-          mediaIds: nextMediaIds,
-          accountIds: nextAccountIds,
+          mediaIds: deriveMediaIds(savedCase.messageIds),
+          accountIds: deriveAccountIds(savedCase.messageIds),
           userNote: savedCase.userNote,
           updatedAt: savedCase.updatedAt,
-        });
-        setAttachedMediaHashes(savedCase.attachedMediaHashes ?? {});
+        };
+        const nextAttached = savedCase.attachedMediaHashes ?? {};
+        incidentRef.current = nextIncident;
+        attachedRef.current = nextAttached;
+        setIncident(nextIncident);
+        setAttachedMediaHashes(nextAttached);
       }
 
-      if (savedEntries.length > 0) {
-        setVerification(
-          await verifyEvidenceChain(savedEntries, {
-            recordCount: savedEntries.length,
-            latestHash: savedEntries[savedEntries.length - 1]!.recordHash,
-          })
-        );
+      if (!check.valid) {
+        setVaultError(check.reason ?? 'Stored chain failed verification on unlock.');
       } else {
-        setVerification(null);
+        setVaultStatus('Vault unlocked.');
       }
-      setVaultStatus('Vault unlocked.');
     } catch (err) {
       setVaultError(
         err instanceof Error ? err.message : 'Incorrect passphrase.'
@@ -351,19 +511,30 @@ export function App() {
   }
 
   function handleLockVault() {
-    setVaultKey(null);
-    setSigningKeyPair(null);
-    setSealedEntries([]);
-    setVerification(null);
-    setVaultStatus('Vault locked. Passphrase key cleared from memory.');
-    setVaultError(null);
+    setVaultBusy(true);
+    void writeQueueRef.current.whenIdle().then(() => {
+      vaultKeyRef.current = null;
+      signingPairRef.current = null;
+      sealedEntriesRef.current = [];
+      setVaultKey(null);
+      setSigningKeyPair(null);
+      setSealedEntries([]);
+      setVerification(null);
+      setVaultStatus('Vault locked. Passphrase key cleared from memory.');
+      setVaultError(null);
+      setVaultBusy(false);
+    });
   }
 
   async function handleResetVault() {
     setVaultBusy(true);
     setVaultError(null);
     try {
+      await writeQueueRef.current.whenIdle();
       await resetLocalVault();
+      vaultKeyRef.current = null;
+      signingPairRef.current = null;
+      sealedEntriesRef.current = [];
       setVaultInit(false);
       setVaultKey(null);
       setSigningKeyPair(null);
@@ -381,71 +552,87 @@ export function App() {
   }
 
   async function handleSealChain() {
-    if (!vaultKey) {
+    if (!vaultKeyRef.current || !signingPairRef.current) {
       return;
     }
     setVaultBusy(true);
     setVaultError(null);
     setVaultStatus(null);
     try {
-      const nextChain = [...sealedEntries];
-      const existingTargets = new Set(
-        nextChain
-          .filter((e) => e.entryType === 'add_message')
-          .map((e) => e.targetId)
-      );
-      const nowIso = new Date().toISOString();
-
-      for (const msgId of incident.messageIds) {
-        if (existingTargets.has(msgId)) {
-          continue;
+      await writeQueueRef.current.enqueue(async () => {
+        const key = vaultKeyRef.current;
+        const pair = signingPairRef.current;
+        if (!key || !pair) {
+          return;
         }
-        const msg = DEMO_MESSAGES.find((m) => m.id === msgId);
-        if (!msg) {
-          continue;
-        }
-        const mediaHashes: Record<string, string | null> = {};
-        for (const mediaId of msg.mediaIds) {
-          mediaHashes[mediaId] = null;
-        }
-        const entry = await appendChainEntry(nextChain, {
-          id: `rec-${String(nextChain.length + 1).padStart(4, '0')}`,
-          entryType: 'add_message',
-          targetId: msg.id,
-          claimedAt: msg.claimedAt,
-          importedAt: msg.importedAt,
-          payload: {
-            accountId: msg.accountId,
-            text: msg.text,
-            language: msg.language,
-          },
-          mediaHashes,
-        });
-        nextChain.push(entry);
-      }
+        const currentChain = sealedEntriesRef.current;
+        const workingChain = [...currentChain];
+        const newEntries: SealedEvidenceEntry[] = [];
+        const existingTargets = new Set(
+          currentChain
+            .filter((e) => e.entryType === 'add_message')
+            .map((e) => e.targetId)
+        );
 
-      if (nextChain.length === 0) {
-        const entry = await appendChainEntry(nextChain, {
-          id: 'rec-0001',
-          entryType: 'update_note',
-          targetId: incident.id,
-          claimedAt: null,
-          importedAt: nowIso,
-          payload: { userNote: incident.userNote },
-          mediaHashes: {},
-        });
-        nextChain.push(entry);
-      }
+        for (const msgId of incidentRef.current.messageIds) {
+          if (existingTargets.has(msgId)) {
+            continue;
+          }
+          const msg = DEMO_MESSAGES.find((m) => m.id === msgId);
+          if (!msg) {
+            continue;
+          }
+          const mediaHashes: Record<string, string | null> = {};
+          for (const mediaId of msg.mediaIds) {
+            mediaHashes[mediaId] = null;
+          }
+          const entry = await appendChainEntry(workingChain, {
+            id: `rec-${String(workingChain.length + 1).padStart(4, '0')}`,
+            entryType: 'add_message',
+            targetId: msg.id,
+            claimedAt: msg.claimedAt,
+            importedAt: msg.importedAt,
+            payload: {
+              accountId: msg.accountId,
+              text: msg.text,
+              language: msg.language,
+            },
+            mediaHashes,
+          });
+          workingChain.push(entry);
+          newEntries.push(entry);
+        }
 
-      await saveEncryptedChainEntries(vaultKey, nextChain);
-      setSealedEntries(nextChain);
-      const latestHash = nextChain[nextChain.length - 1]!.recordHash;
-      const result = await verifyEvidenceChain(nextChain, {
-        recordCount: nextChain.length,
-        latestHash,
+        // If nothing new needs sealing, create NO entry and tell the user clearly
+        if (newEntries.length === 0) {
+          setVaultStatus(
+            'Nothing new to seal. All saved messages are already in the chain.'
+          );
+          return;
+        }
+
+        const latestHash = workingChain[workingChain.length - 1]!.recordHash;
+        await appendEncryptedChainEntriesWithSummary(
+          key,
+          pair,
+          newEntries,
+          workingChain.length,
+          latestHash
+        );
+        sealedEntriesRef.current = workingChain;
+        setSealedEntries(workingChain);
+        setVerification(
+          await verifyEvidenceChain(workingChain, {
+            recordCount: workingChain.length,
+            latestHash,
+          })
+        );
+        setVaultStatus(
+          `Sealed ${newEntries.length} new append-only ${
+            newEntries.length === 1 ? 'record' : 'records'
+          } (${workingChain.length} total).`
+        );
       });
-      setVerification(result);
-      setVaultStatus(`Sealed ${nextChain.length} append-only records in IndexedDB.`);
     } catch (err) {
       setVaultError(err instanceof Error ? err.message : 'Failed to seal chain.');
     } finally {
@@ -454,38 +641,51 @@ export function App() {
   }
 
   async function handleRetryTimestamp() {
-    if (sealedEntries.length === 0) {
+    const chain = sealedEntriesRef.current;
+    if (chain.length === 0) {
       return;
     }
     setVaultBusy(true);
     setReceiptError(null);
-    const latestHash = sealedEntries[sealedEntries.length - 1]!.recordHash;
+    const latestHash = chain[chain.length - 1]!.recordHash;
     const attempt = await requestChainTimestamp(latestHash);
-    const row: StoredReceiptRow = {
-      id: 'latest',
-      chainHash: latestHash,
-      recordCount: sealedEntries.length,
-      status: attempt.status,
-      receipt: attempt.receipt,
-      lastAttemptAt: new Date().toISOString(),
-    };
-    await saveLatestReceipt(row);
-    setReceiptRow(row);
-    setReceiptError(attempt.error);
+    const merged = mergeReceiptAttempt(
+      receiptRow,
+      attempt,
+      latestHash,
+      chain.length
+    );
+
+    if (merged.rowToSave) {
+      await saveLatestReceipt(merged.rowToSave);
+      setReceiptRow(merged.rowToSave);
+    }
+
+    if (merged.keptExisting) {
+      setReceiptError(
+        `${attempt.error ?? 'Timestamp retry failed.'} Kept previous valid receipt.`
+      );
+    } else {
+      setReceiptError(attempt.error);
+    }
     setVaultBusy(false);
   }
 
   async function handleExportEncryptedPack(exportPassphrase: string) {
-    if (!signingKeyPair || sealedEntries.length === 0) {
+    const pair = signingPairRef.current;
+    const chain = sealedEntriesRef.current;
+    if (!pair || chain.length === 0) {
       return;
     }
     setVaultBusy(true);
     setVaultError(null);
     try {
+      const latestHash = chain[chain.length - 1]!.recordHash;
+      const exportReceipt = selectExportableReceipt(receiptRow, latestHash);
       const envelope = await exportEncryptedCasePack(
-        sealedEntries,
-        signingKeyPair,
-        receiptRow?.receipt ?? null,
+        chain,
+        pair,
+        exportReceipt,
         exportPassphrase
       );
       const blob = new Blob([JSON.stringify(envelope, null, 2)], {
@@ -497,7 +697,11 @@ export function App() {
       link.download = `vyra-case-pack-${new Date().toISOString().slice(0, 10)}.vyra.json`;
       link.click();
       URL.revokeObjectURL(url);
-      setVaultStatus('Exported encrypted signed case package.');
+      setVaultStatus(
+        exportReceipt
+          ? 'Exported encrypted signed case package with matching timestamp receipt.'
+          : 'Exported encrypted signed case package (without a matching timestamp receipt).'
+      );
     } catch (err) {
       setVaultError(err instanceof Error ? err.message : 'Export failed.');
     } finally {
@@ -506,7 +710,7 @@ export function App() {
   }
 
   async function handleAttachRealMediaFile(file: File) {
-    if (!vaultKey) {
+    if (!ensureCanModifyCase() || !vaultKeyRef.current) {
       return;
     }
     setVaultBusy(true);
@@ -515,9 +719,10 @@ export function App() {
       const buffer = await file.arrayBuffer();
       const sha256 = await hashBytes(buffer);
       const attachedAt = new Date().toISOString();
-      const id = `real-media-${Object.keys(attachedMediaHashes).length + 1}`;
-      const nextAttached = {
-        ...attachedMediaHashes,
+      const currentAttached = attachedRef.current;
+      const id = `real-media-${Object.keys(currentAttached).length + 1}`;
+      const nextAttached: AttachedMediaMap = {
+        ...currentAttached,
         [id]: {
           fileName: file.name,
           sizeBytes: file.size,
@@ -525,15 +730,23 @@ export function App() {
           attachedAt,
         },
       };
-      setAttachedMediaHashes(nextAttached);
-      await persistCaseChange(incident, nextAttached, {
-        entryType: 'attach_media',
-        targetId: id,
-        claimedAt: null,
-        payload: { fileName: file.name, sizeBytes: file.size },
-        mediaHashes: { [file.name]: sha256 },
+      const saved = await runCaseWrite({
+        nextIncident: incidentRef.current,
+        nextAttached,
+        appendDraft: {
+          entryType: 'attach_media',
+          targetId: id,
+          claimedAt: null,
+          payload: { fileName: file.name, sizeBytes: file.size },
+          mediaHashes: { [file.name]: sha256 },
+        },
+        successLabel: `Hashed real file bytes for ${file.name} and appended to chain.`,
       });
-      setVaultStatus(`Hashed real file bytes for ${file.name} and appended to chain.`);
+      if (saved) {
+        setVaultStatus(
+          `Hashed real file bytes for ${file.name} and appended to chain.`
+        );
+      }
     } catch {
       setVaultError('Could not hash the selected image file.');
     } finally {
@@ -541,114 +754,114 @@ export function App() {
     }
   }
 
-  function deriveMediaIds(messageIds: string[]): string[] {
-    const mediaIds = new Set<string>();
-    for (const id of messageIds) {
-      const msg = DEMO_MESSAGES.find((m) => m.id === id);
-      if (!msg) {
-        continue;
-      }
-      for (const mediaId of msg.mediaIds) {
-        mediaIds.add(mediaId);
-      }
-    }
-    return Array.from(mediaIds);
-  }
-
   function handleToggleSaveMessage(messageId: string) {
-    const previous = incident;
-    const exists = incident.messageIds.includes(messageId);
+    if (!ensureCanModifyCase()) {
+      return;
+    }
+    const previous = incidentRef.current;
+    const exists = previous.messageIds.includes(messageId);
     const msg = DEMO_MESSAGES.find((m) => m.id === messageId);
     const nextMessageIds = exists
-      ? incident.messageIds.filter((id) => id !== messageId)
-      : [...incident.messageIds, messageId];
-    const nextMediaIds = deriveMediaIds(nextMessageIds);
-    const nextAccountIds = Array.from(
-      new Set(
-        nextMessageIds
-          .map((id) => DEMO_MESSAGES.find((m) => m.id === id))
-          .filter((item) => item && item.direction === 'incoming')
-          .map((item) => item!.accountId)
-      )
-    );
+      ? previous.messageIds.filter((id) => id !== messageId)
+      : [...previous.messageIds, messageId];
 
     const nextIncident: Incident = {
-      ...incident,
+      ...previous,
       messageIds: nextMessageIds,
-      mediaIds: nextMediaIds,
-      accountIds: nextAccountIds,
+      mediaIds: deriveMediaIds(nextMessageIds),
+      accountIds: deriveAccountIds(nextMessageIds),
       updatedAt: new Date().toISOString(),
     };
 
-    setIncident(nextIncident);
-    void persistCaseChange(nextIncident, attachedMediaHashes, {
-      entryType: exists ? 'remove_message' : 'add_message',
-      targetId: messageId,
-      claimedAt: msg?.claimedAt ?? null,
-      payload: exists
-        ? { reason: 'Removed from active case view (append-only entry preserved).' }
-        : {
-            accountId: msg?.accountId ?? '',
-            text: msg?.text ?? '',
-            language: msg?.language ?? 'en',
+    void runCaseWrite({
+      nextIncident,
+      nextAttached: attachedRef.current,
+      appendDraft: {
+        entryType: exists ? 'remove_message' : 'add_message',
+        targetId: messageId,
+        claimedAt: msg?.claimedAt ?? null,
+        payload: exists
+          ? {
+              reason:
+                'Removed from active case view (append-only entry preserved).',
+            }
+          : {
+              accountId: msg?.accountId ?? '',
+              text: msg?.text ?? '',
+              language: msg?.language ?? 'en',
+            },
+      },
+      successLabel: exists
+        ? 'Removed message from case.'
+        : 'Saved message to case.',
+      undoAction: () => {
+        if (!ensureCanModifyCase()) {
+          return;
+        }
+        void runCaseWrite({
+          nextIncident: previous,
+          nextAttached: attachedRef.current,
+          appendDraft: {
+            entryType: exists ? 'add_message' : 'remove_message',
+            targetId: messageId,
+            claimedAt: msg?.claimedAt ?? null,
+            payload: {
+              reason: 'Undo action recorded as new append-only entry.',
+            },
           },
-    });
-
-    setUndoState({
-      label: exists ? 'Removed message from case.' : 'Saved message to case.',
-      restore: () => {
-        setIncident(previous);
-        setUndoState(null);
-        void persistCaseChange(previous, attachedMediaHashes, {
-          entryType: exists ? 'add_message' : 'remove_message',
-          targetId: messageId,
-          claimedAt: msg?.claimedAt ?? null,
-          payload: { reason: 'Undo action recorded as new append-only entry.' },
+          successLabel: 'Undid last case change.',
         });
       },
     });
   }
 
   function handleUpdateUserNote(nextNote: string) {
-    const previous = incident;
+    if (!ensureCanModifyCase()) {
+      return;
+    }
+    const previous = incidentRef.current;
     const nextIncident: Incident = {
-      ...incident,
+      ...previous,
       userNote: nextNote,
       updatedAt: new Date().toISOString(),
     };
-    setIncident(nextIncident);
-    void persistCaseChange(nextIncident, attachedMediaHashes, {
-      entryType: 'update_note',
-      targetId: incident.id,
-      claimedAt: null,
-      payload: { userNote: nextNote },
-    });
-    setUndoState({
-      label: 'Updated your private note.',
-      restore: () => {
-        setIncident(previous);
-        setUndoState(null);
-        void persistCaseChange(previous, attachedMediaHashes, {
-          entryType: 'update_note',
-          targetId: incident.id,
-          claimedAt: null,
-          payload: { userNote: previous.userNote },
+    // Private note is persisted ONLY in encrypted caseState, never in chain entries or exports
+    void runCaseWrite({
+      nextIncident,
+      nextAttached: attachedRef.current,
+      successLabel: 'Updated your private note.',
+      undoAction: () => {
+        if (!ensureCanModifyCase()) {
+          return;
+        }
+        void runCaseWrite({
+          nextIncident: previous,
+          nextAttached: attachedRef.current,
+          successLabel: 'Restored previous private note.',
         });
       },
     });
   }
 
   function handleRestoreDemoCase() {
-    const previous = incident;
+    if (!ensureCanModifyCase()) {
+      return;
+    }
+    const previous = incidentRef.current;
     const restored = DEMO_INCIDENTS[0]!;
-    setIncident(restored);
-    void persistCaseChange(restored, attachedMediaHashes);
-    setUndoState({
-      label: 'Restored demo messages to the case.',
-      restore: () => {
-        setIncident(previous);
-        setUndoState(null);
-        void persistCaseChange(previous, attachedMediaHashes);
+    void runCaseWrite({
+      nextIncident: restored,
+      nextAttached: attachedRef.current,
+      successLabel: 'Restored demo messages to the case.',
+      undoAction: () => {
+        if (!ensureCanModifyCase()) {
+          return;
+        }
+        void runCaseWrite({
+          nextIncident: previous,
+          nextAttached: attachedRef.current,
+          successLabel: 'Undid restore.',
+        });
       },
     });
   }
@@ -740,13 +953,15 @@ export function App() {
             <div className="undo-bar" role="status" aria-live="polite">
               <span>{undoState.label}</span>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={undoState.restore}
-                >
-                  Undo
-                </button>
+                {undoState.restore && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={undoState.restore}
+                  >
+                    Undo
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn btn-quiet btn-sm"

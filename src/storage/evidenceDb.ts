@@ -1,6 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 import type { SealedEvidenceEntry } from '../crypto/chain';
 import {
+  MIN_NEW_PASSPHRASE_LENGTH,
   PBKDF2_ITERATIONS,
   createSaltBase64,
   decryptJson,
@@ -10,8 +11,10 @@ import {
 } from '../crypto/vault';
 import {
   generateDeviceSigningKeyPair,
+  signChainSummary,
   type DeviceSigningKeyPair,
 } from '../crypto/signing';
+import type { StoredSignedSummary } from '../crypto/signedSummary';
 import type { TimestampReceipt } from '../services/timestampClient';
 
 export interface VaultMetaRow {
@@ -70,6 +73,7 @@ class VyraEvidenceDb extends Dexie {
   entries!: Table<EncryptedEntryRow, string>;
   caseState!: Table<EncryptedCaseStateRow, 'current'>;
   receipts!: Table<StoredReceiptRow, 'latest'>;
+  signedSummary!: Table<StoredSignedSummary, 'latest'>;
 
   constructor() {
     super('vyra_evidence_vault');
@@ -79,6 +83,14 @@ class VyraEvidenceDb extends Dexie {
       entries: 'id, sequenceIndex',
       caseState: 'id',
       receipts: 'id',
+    });
+    this.version(2).stores({
+      vaultMeta: 'id',
+      signingKeys: 'id',
+      entries: 'id, sequenceIndex',
+      caseState: 'id',
+      receipts: 'id',
+      signedSummary: 'id',
     });
   }
 }
@@ -100,9 +112,19 @@ export async function isVaultInitialized(): Promise<boolean> {
 export async function initializeVault(
   passphrase: string
 ): Promise<{ key: CryptoKey; signingKeyPair: DeviceSigningKeyPair }> {
+  if (!passphrase || passphrase.length < MIN_NEW_PASSPHRASE_LENGTH) {
+    throw new Error(
+      `New vault passphrase must be at least ${MIN_NEW_PASSPHRASE_LENGTH} characters.`
+    );
+  }
   const db = getDb();
   const salt = createSaltBase64();
-  const key = await deriveAesKey(passphrase, salt, PBKDF2_ITERATIONS);
+  const key = await deriveAesKey(
+    passphrase,
+    salt,
+    PBKDF2_ITERATIONS,
+    MIN_NEW_PASSPHRASE_LENGTH
+  );
   const check = await encryptJson(key, { token: CHECK_TOKEN });
 
   await db.vaultMeta.put({
@@ -125,7 +147,7 @@ export async function unlockVault(
   if (!meta) {
     throw new Error('No local vault exists yet. Set a passphrase first.');
   }
-  const key = await deriveAesKey(passphrase, meta.salt, meta.iterations);
+  const key = await deriveAesKey(passphrase, meta.salt, meta.iterations, 1);
   const check = await decryptJson<{ token: string }>(key, meta.check);
   if (check.token !== CHECK_TOKEN) {
     throw new Error('Incorrect passphrase.');
@@ -155,13 +177,23 @@ export async function ensureDeviceSigningKey(): Promise<DeviceSigningKeyPair> {
   return created;
 }
 
-export async function saveEncryptedChainEntries(
+/**
+ * Append-only insert: encrypts ONLY the new rows, signs the resulting chain
+ * summary, and commits both rows and signed summary in ONE IndexedDB transaction.
+ * Never clears or rewrites prior chain rows.
+ */
+export async function appendEncryptedChainEntriesWithSummary(
   key: CryptoKey,
-  entries: SealedEvidenceEntry[]
-): Promise<void> {
-  const db = getDb();
+  signingKeyPair: DeviceSigningKeyPair,
+  newEntries: SealedEvidenceEntry[],
+  totalRecordCount: number,
+  latestHash: string
+): Promise<StoredSignedSummary> {
+  if (newEntries.length === 0) {
+    throw new Error('No new chain entries to append.');
+  }
   const rows: EncryptedEntryRow[] = [];
-  for (const entry of entries) {
+  for (const entry of newEntries) {
     const blob = await encryptJson(key, entry);
     rows.push({
       id: entry.id,
@@ -170,12 +202,28 @@ export async function saveEncryptedChainEntries(
       ciphertext: blob.ciphertext,
     });
   }
-  await db.transaction('rw', db.entries, async () => {
-    await db.entries.clear();
-    if (rows.length > 0) {
-      await db.entries.bulkPut(rows);
-    }
+
+  const signature = await signChainSummary(
+    signingKeyPair.privateKey,
+    totalRecordCount,
+    latestHash
+  );
+  const summary: StoredSignedSummary = {
+    id: 'latest',
+    recordCount: totalRecordCount,
+    latestHash,
+    signature,
+    fingerprint: signingKeyPair.fingerprint,
+    signedAt: new Date().toISOString(),
+  };
+
+  const db = getDb();
+  await db.transaction('rw', db.entries, db.signedSummary, async () => {
+    await db.entries.bulkAdd(rows);
+    await db.signedSummary.put(summary);
   });
+
+  return summary;
 }
 
 export async function loadEncryptedChainEntries(
@@ -192,6 +240,10 @@ export async function loadEncryptedChainEntries(
     entries.push(entry);
   }
   return entries;
+}
+
+export async function loadSignedSummary(): Promise<StoredSignedSummary | null> {
+  return (await getDb().signedSummary.get('latest')) ?? null;
 }
 
 export async function saveEncryptedCaseState(
@@ -231,7 +283,14 @@ export async function resetLocalVault(): Promise<void> {
   const db = getDb();
   await db.transaction(
     'rw',
-    [db.vaultMeta, db.signingKeys, db.entries, db.caseState, db.receipts],
+    [
+      db.vaultMeta,
+      db.signingKeys,
+      db.entries,
+      db.caseState,
+      db.receipts,
+      db.signedSummary,
+    ],
     async () => {
       await Promise.all([
         db.vaultMeta.clear(),
@@ -239,6 +298,7 @@ export async function resetLocalVault(): Promise<void> {
         db.entries.clear(),
         db.caseState.clear(),
         db.receipts.clear(),
+        db.signedSummary.clear(),
       ]);
     }
   );

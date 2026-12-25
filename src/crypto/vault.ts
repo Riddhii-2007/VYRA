@@ -5,6 +5,7 @@ import {
 } from './canonical';
 
 export const PBKDF2_ITERATIONS = 600_000;
+export const MIN_NEW_PASSPHRASE_LENGTH = 12;
 const SALT_BYTES = 16;
 const IV_BYTES = 12;
 
@@ -32,10 +33,11 @@ export function createSaltBase64(): string {
 export async function deriveAesKey(
   passphrase: string,
   saltBase64: string,
-  iterations: number = PBKDF2_ITERATIONS
+  iterations: number = PBKDF2_ITERATIONS,
+  minLength: number = 1
 ): Promise<CryptoKey> {
-  if (!passphrase || passphrase.length < 4) {
-    throw new Error('Passphrase must be at least 4 characters.');
+  if (!passphrase || passphrase.length < minLength) {
+    throw new Error(`Passphrase must be at least ${minLength} characters.`);
   }
   const keyMaterial = await crypto.subtle.importKey(
     'raw',
@@ -100,11 +102,18 @@ export async function encryptExportPackage(
   exportPassphrase: string,
   iterations: number = PBKDF2_ITERATIONS
 ): Promise<EncryptedExportEnvelope> {
-  if (!exportPassphrase || exportPassphrase.length < 4) {
-    throw new Error('Export passphrase must be at least 4 characters.');
+  if (!exportPassphrase || exportPassphrase.length < MIN_NEW_PASSPHRASE_LENGTH) {
+    throw new Error(
+      `Export passphrase must be at least ${MIN_NEW_PASSPHRASE_LENGTH} characters.`
+    );
   }
   const salt = createSaltBase64();
-  const key = await deriveAesKey(exportPassphrase, salt, iterations);
+  const key = await deriveAesKey(
+    exportPassphrase,
+    salt,
+    iterations,
+    MIN_NEW_PASSPHRASE_LENGTH
+  );
   const blob = await encryptJson(key, payload);
   return {
     format: 'vyra-encrypted-case-pack-v1',

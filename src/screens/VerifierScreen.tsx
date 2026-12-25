@@ -165,16 +165,22 @@ export function VerifierScreen({ onBackToEvidence }: VerifierScreenProps) {
           className="evidence-drawer"
           role="status"
           aria-live="polite"
+          data-verdict={report.verdict}
           style={{
-            borderLeftColor: report.overallValid
-              ? 'var(--color-success)'
-              : 'var(--color-danger)',
+            borderLeftColor:
+              report.verdict === 'success'
+                ? 'var(--color-success)'
+                : report.verdict === 'warning'
+                  ? 'var(--color-warning)'
+                  : 'var(--color-danger)',
           }}
         >
           <h3>
-            {report.overallValid
-              ? 'Chain and package signature valid'
-              : 'Verification failed'}
+            {report.verdict === 'success'
+              ? 'Verified: chain, signer, and timestamp receipt are valid'
+              : report.verdict === 'warning'
+                ? 'Warning: chain valid, but signer or receipt is not confirmed'
+                : 'Verification failed'}
           </h3>
 
           {report.error && (

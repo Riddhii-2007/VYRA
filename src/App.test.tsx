@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { InboxScreen } from './screens/InboxScreen';
 import { CaseScreen } from './screens/CaseScreen';
@@ -18,6 +18,10 @@ async function enterInbox(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('VYRA locked intro and restyled screens', () => {
+  beforeEach(() => {
+    window.location.hash = '';
+  });
+
   it('opens on the locked intro with Skip to inbox, theme switch, and 3D plane button', async () => {
     const user = userEvent.setup();
     render(<App />);
@@ -204,6 +208,34 @@ describe('VYRA locked intro and restyled screens', () => {
     expect(
       screen.queryByLabelText(/Server public key/i)
     ).not.toBeInTheDocument();
+  });
+
+  it('blocks case changes while checking vault status or while an existing vault is locked', async () => {
+    const user = userEvent.setup();
+
+    const { unmount } = render(
+      <App initialVaultState={{ ready: false, exists: false }} />
+    );
+    await enterInbox(user);
+    await user.click(screen.getByRole('button', { name: /College Library/i }));
+    await user.click(screen.getByRole('button', { name: 'Save to case' }));
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /Checking local vault status/i
+    );
+    unmount();
+
+    render(<App initialVaultState={{ ready: true, exists: true }} />);
+    await enterInbox(user);
+    const nav = screen.getByRole('navigation', { name: 'Primary' });
+    const caseTab = within(nav).getByRole('button', { name: /Case/i });
+    expect(caseTab).toHaveTextContent('10');
+
+    await user.click(screen.getByRole('button', { name: /College Library/i }));
+    await user.click(screen.getByRole('button', { name: 'Save to case' }));
+    expect(caseTab).toHaveTextContent('10');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /Vault is locked\. Unlock your vault in Evidence before making changes\./i
+    );
   });
 
   it('renders loading and error states distinctly on each screen', async () => {

@@ -229,13 +229,20 @@ export function EvidenceScreen({
                     value={vaultPassphrase}
                     onChange={(e) => setVaultPassphrase(e.target.value)}
                     autoComplete="off"
-                    placeholder="At least 4 characters"
+                    placeholder={
+                      vault.initialized
+                        ? 'Enter your vault passphrase'
+                        : 'At least 12 characters'
+                    }
                   />
                 </div>
                 <button
                   type="button"
                   className="btn btn-primary"
-                  disabled={vault.busy || vaultPassphrase.length < 4}
+                  disabled={
+                    vault.busy ||
+                    vaultPassphrase.length < (vault.initialized ? 1 : 12)
+                  }
                   onClick={() => void handleVaultSubmit()}
                 >
                   {vault.busy
@@ -351,13 +358,13 @@ export function EvidenceScreen({
                       value={exportPassphrase}
                       onChange={(e) => setExportPassphrase(e.target.value)}
                       autoComplete="off"
-                      placeholder="At least 4 characters"
+                      placeholder="At least 12 characters"
                     />
                   </div>
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
-                    disabled={exportPassphrase.length < 4 || vault.busy}
+                    disabled={exportPassphrase.length < 12 || vault.busy}
                     onClick={() => void handleExportSubmit()}
                   >
                     Download encrypted pack
