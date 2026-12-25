@@ -45,6 +45,7 @@ interface CaseScreenProps {
   onRestoreDemoCase: () => void;
   onOpenComplaintHelper?: () => void;
   onOpenAttackGraph?: () => void;
+  onOpenAiReview?: () => void;
   detectionResults?: Map<string, MessageDetectionResult>;
   releasedMessageIds?: Set<string>;
   onToggleReleaseMessage?: (messageId: string) => void;
@@ -79,6 +80,7 @@ export function CaseScreen({
   onRestoreDemoCase,
   onOpenComplaintHelper,
   onOpenAttackGraph,
+  onOpenAiReview,
   detectionResults,
   releasedMessageIds,
   onToggleReleaseMessage,
@@ -1099,6 +1101,15 @@ export function CaseScreen({
                     onClick={onOpenComplaintHelper}
                   >
                     Open complaint helper
+                  </button>
+                )}
+                {onOpenAiReview && (
+                  <button
+                    type="button"
+                    className="btn btn-quiet btn-sm"
+                    onClick={onOpenAiReview}
+                  >
+                    Review case with AI (optional)
                   </button>
                 )}
                 {noteChanged && (

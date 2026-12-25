@@ -605,6 +605,113 @@ describe('VYRA locked intro and restyled screens', () => {
     }
   });
 
+  it('opens #ai-review from Case, clears consent when preview changes, renders AI interpretation with checked quote, and keeps token out of storage', async () => {
+    const user = userEvent.setup();
+    localStorage.clear();
+    sessionStorage.clear();
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          claims: [
+            {
+              messageId: 'msg-003',
+              claim: 'Opens with an unsolicited remark about appearance.',
+              quote: 'Saw ur comment on the fest post.',
+            },
+            {
+              messageId: 'msg-003',
+              claim: 'Too short quote should be dropped.',
+              quote: 'Saw ur',
+            },
+          ],
+          model: 'mock/zdr-model',
+          zdrEnforced: true,
+          dataCollectionDenied: true,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    try {
+      render(<App />);
+      await enterInbox(user);
+
+      const nav = screen.getByRole('navigation', { name: 'Primary' });
+      await user.click(within(nav).getByRole('button', { name: /Case/i }));
+      await user.click(
+        screen.getByRole('button', { name: 'Review case with AI (optional)' })
+      );
+
+      expect(
+        screen.getByRole('heading', { level: 1, name: 'Optional AI case review' })
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/may miss names, especially nicknames and Hindi or Telugu spellings/i)
+      ).toBeInTheDocument();
+
+      // Preview never contains raw handle or held message text by default
+      const previewBox = screen.getByLabelText(
+        'Exact redacted text that will be sent'
+      ) as HTMLTextAreaElement;
+      expect(previewBox.value).not.toContain('@rohan_v92');
+      expect(previewBox.value).not.toContain(
+        'We know where your morning bus stops.'
+      );
+
+      // Paste local token (memory only), check consent, then edit extra words -> consent MUST clear
+      const tokenInput = screen.getByLabelText('Local service token');
+      await user.type(tokenInput, 'mem-token-999');
+      const consentBox = screen.getByLabelText(
+        /I have checked this exact preview and consent/i
+      );
+      await user.click(consentBox);
+      expect(consentBox).toBeChecked();
+
+      const extraWordsInput = screen.getByLabelText(
+        'Extra words or names to hide (comma-separated)'
+      );
+      await user.type(extraWordsInput, 'fest');
+      // Consent cleared automatically when preview updated
+      expect(consentBox).not.toBeChecked();
+      expect(previewBox.value).toContain('[redacted]');
+      expect(
+        screen.getByRole('button', { name: 'Send for AI review' })
+      ).toBeDisabled();
+
+      // Clear extra word so original verbatim quote exists, re-check consent, and send
+      await user.clear(extraWordsInput);
+      expect(consentBox).not.toBeChecked();
+      await user.click(consentBox);
+      await user.click(
+        screen.getByRole('button', { name: 'Send for AI review' })
+      );
+
+      const results = await screen.findByLabelText('AI review results');
+      expect(results).toHaveTextContent('AI interpretation');
+      expect(results).toHaveTextContent('Saw ur comment on the fest post.');
+      expect(results).toHaveTextContent(
+        /does not prove the interpretation is right/i
+      );
+      expect(results).toHaveTextContent(/Dropped 1/i);
+
+      // Token and preview never written to browser storage
+      expect(localStorage.length).toBe(0);
+      expect(sessionStorage.length).toBe(0);
+
+      // User can reject any claim
+      await user.click(
+        within(results).getByRole('button', { name: 'Reject claim' })
+      );
+      expect(results).toHaveTextContent(/Rejected by you: 1/i);
+      expect(
+        within(results).queryByText('Opens with an unsolicited remark about appearance.')
+      ).not.toBeInTheDocument();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('blocks case changes while checking vault status or while an existing vault is locked', async () => {
     const user = userEvent.setup();
 

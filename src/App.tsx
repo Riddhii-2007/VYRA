@@ -60,13 +60,14 @@ import {
   type ComplaintDraftState,
 } from './screens/ComplaintScreen';
 import { AttackGraphScreen } from './screens/AttackGraphScreen';
+import { AiReviewScreen } from './screens/AiReviewScreen';
 import {
   INITIAL_COMPLAINT_OPTIONS,
   scrubDraftOnLock,
   type ComplaintOptions,
 } from './utils/complaintPack';
 
-type AppView = 'intro' | ScreenId | 'verify' | 'complaint' | 'graph';
+type AppView = 'intro' | ScreenId | 'verify' | 'complaint' | 'graph' | 'ai-review';
 
 interface UndoState {
   label: string;
@@ -272,6 +273,9 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
       if (window.location.hash === '#graph') {
         return 'graph';
       }
+      if (window.location.hash === '#ai-review') {
+        return 'ai-review';
+      }
     }
     return 'intro';
   });
@@ -302,6 +306,10 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
     platformDraft: null,
     cybercrimeDraft: null,
   });
+  const [localAiToken, setLocalAiToken] = useState('');
+  const [aiReviewResetEpoch, setAiReviewResetEpoch] = useState(0);
+  const localAiTokenRef = useRef('');
+  localAiTokenRef.current = localAiToken;
   const detectionClientRef = useRef<RuleDetectionClient | null>(null);
   const inboxMessagesRef = useRef<Message[]>(inboxMessages);
   const detectionResultsRef =
@@ -402,6 +410,9 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
       } else if (window.location.hash === '#graph') {
         planeRef.current?.cancelFlight();
         setView('graph');
+      } else if (window.location.hash === '#ai-review') {
+        planeRef.current?.cancelFlight();
+        setView('ai-review');
       }
     };
     window.addEventListener('hashchange', syncHash);
@@ -483,10 +494,13 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
       window.location.hash = 'complaint';
     } else if (nextView === 'graph') {
       window.location.hash = 'graph';
+    } else if (nextView === 'ai-review') {
+      window.location.hash = 'ai-review';
     } else if (
       window.location.hash === '#verify' ||
       window.location.hash === '#complaint' ||
-      window.location.hash === '#graph'
+      window.location.hash === '#graph' ||
+      window.location.hash === '#ai-review'
     ) {
       history.replaceState(
         null,
@@ -1037,7 +1051,8 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
       releasedMessageIdsRef.current.size > 0 ||
       complaintOptionsRef.current.includeUnmaskedPrivateDetails ||
       complaintOptionsRef.current.includeHeldMessages ||
-      hasRevealedDetailRef.current;
+      hasRevealedDetailRef.current ||
+      localAiTokenRef.current.length > 0;
 
     if (!hadSensitiveState) {
       return;
@@ -1051,6 +1066,9 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
     releasedMessageIdsRef.current = new Set();
     hasRevealedDetailRef.current = false;
     setMaskResetEpoch((prev) => prev + 1);
+    setLocalAiToken('');
+    localAiTokenRef.current = '';
+    setAiReviewResetEpoch((prev) => prev + 1);
     resetComplaintPrivacyAndScrubDrafts();
     setUndoState({
       label:
@@ -1140,6 +1158,9 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
     releasedMessageIdsRef.current = new Set();
     hasRevealedDetailRef.current = false;
     setMaskResetEpoch((prev) => prev + 1);
+    setLocalAiToken('');
+    localAiTokenRef.current = '';
+    setAiReviewResetEpoch((prev) => prev + 1);
     resetComplaintPrivacyAndScrubDrafts();
     setQuickHidden(true);
   }
@@ -1440,7 +1461,9 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
           activeScreen={
             view === 'verify'
               ? 'evidence'
-              : view === 'complaint' || view === 'graph'
+              : view === 'complaint' ||
+                  view === 'graph' ||
+                  view === 'ai-review'
                 ? 'case'
                 : view
           }
@@ -1460,7 +1483,8 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
                 view === 'case' ||
                 view === 'evidence' ||
                 view === 'complaint' ||
-                view === 'graph'
+                view === 'graph' ||
+                view === 'ai-review'
                   ? 'calc(104px + env(safe-area-inset-bottom, 0px))'
                   : undefined,
             }}
@@ -1496,6 +1520,7 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
               onRestoreDemoCase={handleRestoreDemoCase}
               onOpenComplaintHelper={() => handleNavigate('complaint')}
               onOpenAttackGraph={() => handleNavigate('graph')}
+              onOpenAiReview={() => handleNavigate('ai-review')}
               detectionResults={detectionResults}
               releasedMessageIds={releasedMessageIds}
               onToggleReleaseMessage={handleToggleReleaseMessage}
@@ -1577,6 +1602,19 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
             />
           )}
 
+          {view === 'ai-review' && (
+            <AiReviewScreen
+              incident={incident}
+              accounts={allAccounts}
+              messages={inboxMessages}
+              detectionResults={detectionResults}
+              localToken={localAiToken}
+              onLocalTokenChange={setLocalAiToken}
+              resetEpoch={aiReviewResetEpoch}
+              onBackToCase={() => handleNavigate('case')}
+            />
+          )}
+
           {undoState && (
             <div
               className="undo-bar"
@@ -1615,7 +1653,8 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
             view === 'case' ||
             view === 'evidence' ||
             view === 'complaint' ||
-            view === 'graph') && (
+            view === 'graph' ||
+            view === 'ai-review') && (
             <button
               type="button"
               className="btn btn-quiet btn-sm"
