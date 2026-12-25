@@ -18,11 +18,13 @@ The experience must be calm, clear, and victim-centred. Users may be frightened 
 - On-device AI: Transformers.js / ONNX Runtime Web.
 - Backend: FastAPI (Python).
 
-The FastAPI backend has exactly one responsibility: timestamping evidence.
+The FastAPI backend has two strictly separated responsibilities:
+1. **Evidence timestamping** (Stage 2): two endpoints only (`/timestamp`, `/verify`). The timestamp call receives only the latest evidence-chain SHA-256 hash (`extra="forbid"` rejects all other fields).
+2. **Optional consented AI case review proxy** (Stage 4): a dedicated proxy endpoint to OpenRouter used only after explicit user consent and on-device redaction. It receives only redacted case text (handles replaced with `Account A`, `B`, `C`; personal details stripped; exact text shown to the user before sending). Never images. Requests must enforce zero data retention and deny data collection.
 
-It receives only the latest evidence-chain SHA-256 hash. It must never receive messages, images, names, account details, or other private content.
+Allow server requests (CORS) only from the configured VYRA app origin(s), never `*`.
 
-The application must continue working offline.
+The application must continue working offline (including on-device detection, linking, encryption, export, and chain verification).
 
 ## 3. Locked Visual Identity and UI Lock
 
@@ -137,7 +139,10 @@ In Stage 5, the two product scenes remain:
 
 ## 5. Privacy and Honesty Requirements
 
-- Message and image content must never leave the user's device.
+- Images must never leave the user's device.
+- Unredacted message content must never leave the user's device.
+- The timestamp call sends only the latest evidence-chain SHA-256 hash.
+- The only other private content that may ever leave the device is the optional, user-approved, redacted AI case review text (Stage 4) sent through the backend to OpenRouter with zero data retention and data collection denied.
 - No analytics or telemetry.
 - Do not fabricate model results.
 - Mock results must visibly display the label "Simulated".
@@ -167,30 +172,34 @@ Do not add browser extensions, Android applications, URL scanning, or unrelated 
 ### Stage 2: Evidence Chain and Verifier
 
 - Use Dexie and IndexedDB.
-- Encrypt records using AES-GCM with a passphrase-derived key.
-- Hash each record using SHA-256.
-- Include the previous record's hash.
-- Hash media bytes separately.
+- Encrypt records, case changes, and the private note using AES-GCM with a key derived via `PBKDF2-SHA256` with `600000` iterations, persisting changes cleanly after refresh.
+- Use permanent record IDs and an append-only chain. Removing a record appends a new removal entry instead of erasing history.
+- Hash each record using SHA-256, including the previous record's hash.
+- Hash real attached media bytes separately. Keep synthetic placeholders unattached/unhashed until real file bytes are selected, and include one harmless synthetic real test image for testing real byte hashing.
 - Separate claimed message time from VYRA import time.
-- Export a case package signed using ECDSA.
-- Create a separate verifier page that identifies the first broken record.
+- Keep the device ECDSA private signing key non-extractable (`extractable: false`). Sign the record count and latest chain hash.
+- Encrypt exported case packages by default with a separate export passphrase.
+- Create a separate verifier page at `#verify` linked from inside Evidence (Option B, leaving the locked header nav untouched).
+- Never trust a public key just because it is inside the package. Check timestamp receipts **only** against the server public key configured in the app (no editable server public key field in the verifier).
+- Add an **"Expected signer fingerprint"** field in the verifier (never filled from the package). Show `"Signer confirmed"` only on an exact match; otherwise show `"Signer not confirmed"`. Let the user copy her own signer fingerprint from Evidence to share separately.
+- Without a valid timestamp receipt, state clearly that earlier removal or rewriting cannot be ruled out.
 
-FastAPI must have exactly two endpoints:
-1. Accept a SHA-256 hash and return it with server time and server signature.
-2. Verify the timestamp receipt.
+FastAPI timestamp endpoints (strictly separated from the optional Stage 4 AI review route):
+1. `POST /timestamp`: accept only a SHA-256 hash (`extra="forbid"`) and return it with server time and server signature.
+2. `POST /verify`: accept only `hash`, `serverTime`, and `signature` (`extra="forbid"`) and verify the timestamp receipt.
 
-Reject all other fields.
+Allow server requests (CORS) only from the configured app origin(s).
 
-Never place the private signing key in source code or the repository.
+Never place the private signing key in source code or the repository. Ignore `.env`, keys, and `dist/` in git.
 
 If offline, show "Not yet timestamped" and retry later.
 
-Tests must confirm that changing, deleting, or reordering records causes verification failure.
+Tests must confirm that changing, deleting (first, middle, or **last** record), reordering records, or **re-signing with a different key** causes verification failure.
 
 ### Stage 3: Abuse Detection
 
 - Run detection in an on-device Web Worker.
-- Use rules and a small multilingual ONNX model.
+- Use on-device rules and a small multilingual ONNX model to decide Allow, Warn, or Hold, working fully offline.
 - Before selecting a model, present options with licence, size, and language support.
 - Categories:
   - Threat.
@@ -200,13 +209,13 @@ Tests must confirm that changing, deleting, or reordering records causes verific
   - None.
   - Inconclusive.
 - Actions: Allow, Warn, Hold.
-- Hold must be reversible with one tap and must explain why it happened.
+- Add **Protected View** for held messages. Hold must be reversible with one tap and must explain why it happened.
 - Provide an evaluation script and labelled test-set template.
 - Report precision, recall, false positives, and inference time per message per language.
 
 ### Stage 4: Account Linking
 
-Identify possible relationships using:
+Identify possible relationships on device first using:
 - Similar wording.
 - Shared or near-identical images using perceptual hashing.
 - Message bursts.
@@ -217,6 +226,13 @@ Every link must show the evidence and its strength.
 Links are leads, not proof of shared ownership or coordination.
 
 Test harmless look-alikes to identify false links.
+
+After on-device linking, add an optional, consented AI review of the whole case through OpenRouter, via the backend:
+- Replace handles with `Account A`, `B`, and `C`, remove personal details, and show the exact redacted text to the user before sending. Send no images.
+- Require zero data retention and deny data collection on every request. Never relax these settings.
+- Every AI claim must cite message IDs and quotes. Code verifies they exist in the case and drops the claim if not. The user can reject any claim.
+- User-approved patterns become local rules that can only **Warn** (never Hold or suppress).
+- AI output never releases, deletes, or changes evidence.
 
 ### Stage 5: 3D Visualisations
 
@@ -269,11 +285,11 @@ The fixed demonstration should show:
 Include a reset button.
 
 Validate:
-- Offline operation.
+- Offline operation, including a live demo showing on-device protection works with the internet off.
 - 360px responsiveness.
 - Keyboard accessibility.
 - Reduced-motion support.
-- Only the evidence-chain hash being sent to the server.
+- Network check confirming the timestamp call sends only the chain hash, and the only other private content ever sent is the redacted AI review the user explicitly approved.
 
 README must clearly identify what is real, simulated, and not implemented.
 
