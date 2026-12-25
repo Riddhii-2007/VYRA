@@ -20,8 +20,8 @@ The experience must be calm, clear, and victim-centred. Users may be frightened 
 
 The FastAPI backend has three strictly separated responsibilities:
 1. **Evidence timestamping** (Stage 2): two endpoints only (`/timestamp`, `/verify`). The timestamp call receives only the latest evidence-chain SHA-256 hash (`extra="forbid"` rejects all other fields).
-2. **Local read-only Telegram business-bot relay** (Stage 3A): runs locally on the user's own laptop only, with authenticated local access. Read-only (never sends, edits, or deletes anything in Telegram), restricted to user-allowed chats only, bot token kept in an untracked `.env`. It may handle message text only to pass it to the app and must never log or store it.
-3. **Optional consented AI case review proxy** (Stage 6): a dedicated proxy endpoint to OpenRouter used only after explicit user consent and on-device redaction. It receives only redacted case text (handles replaced with `Account A`, `B`, `C`; personal details stripped; exact text shown to the user before sending). Never images. Requests must enforce zero data retention and deny data collection. Message text is treated as untrusted data; AI output triggers no actions and never lowers a local warning.
+2. **Local read-only Telegram business-bot relay** (Stage 4): runs locally on the user's own laptop only, with authenticated local access. Read-only (never sends, edits, or deletes anything in Telegram), restricted to user-allowed chats only, bot token kept in an untracked `.env`. It may handle message text only to pass it to the app and must never log or store it.
+3. **Optional consented AI case review proxy** (Stage 9): a dedicated proxy endpoint to OpenRouter used only after explicit user consent and on-device redaction. It receives only redacted case text (handles replaced with `Account A`, `B`, `C`; personal details stripped; exact text shown to the user before sending). Never images. Requests must enforce zero data retention and deny data collection. Message text is treated as untrusted data; AI output triggers no actions and never lowers a local warning.
 
 Allow server requests (CORS) only from the configured VYRA app origin(s), never `*`.
 
@@ -128,7 +128,7 @@ The locked opening intro (`IntroScreen`) reuses `design/VYRA_3D_intro_v4.html` v
 The shared app shell (`AppShell`) reuses the exact same `#fly` 3D plane, SVG girl, falling stars, S-shaped flight, and `#sw` toggle sequence on Inbox, Case, and Evidence.
 
 In Stage 8, the two product scenes remain:
-1. **Attack Graph**: accounts, messages, and images as nodes in a spatial graph; progressive evidence-based connections; clicking a node explains why it is connected; purposeful particles only.
+1. **Attack Graph**: accounts, messages, and images as nodes in a spatial graph; progressive evidence-based connections; clicking a node explains why it is connected (with reasons for each link and an accessible list view); purposeful particles only.
 2. **Evidence Chain**: solid sequential blocks linked chronologically; altering a record visibly breaks the chain at that record.
 
 ### 3D implementation rules
@@ -136,14 +136,16 @@ In Stage 8, the two product scenes remain:
 - Use geometry created in code; do not download external 3D models.
 - Respect `prefers-reduced-motion` (matching the reference: stop wing/bob/jet/leg animations, skip flight animation and switch theme immediately, snap scroll transitions to `auto`).
 - Preserve normal pointer behaviour on touch devices and keep keyboard accessibility intact.
-- Provide accessible 2D alternatives for Stage 8 scenes.
+- Provide accessible 2D / list alternatives for Stage 8 scenes.
 
 ## 5. Privacy and Honesty Requirements
 
 - Images must never leave the user's device.
-- Unredacted message content must never leave the user's device (except passing locally through the user's own laptop backend in Stage 3A Telegram relay, which must never log, store, or forward it to any external service).
+- Unredacted message content must never leave the user's device (except passing locally through the user's own laptop backend in Stage 4 Telegram relay, which must never log, store, or forward it to any external service).
 - The timestamp call sends only the latest evidence-chain SHA-256 hash.
-- The only other private content that may ever leave the device is the optional, user-approved, redacted AI case review text (Stage 6) sent through the backend to OpenRouter with zero data retention and data collection denied.
+- The only other private content that may ever leave the device is the optional, user-approved, redacted AI case review text (Stage 9) sent through the backend to OpenRouter with zero data retention and data collection denied.
+- Private details (Aadhaar, PAN, bank account with IFSC, card number, UPI ID, OTP, phone, and address) must be masked in logs, console output, error messages, and test output; developers must never receive them. Originals are kept only in encrypted evidence and encrypted export, with a warning before export.
+- Never put message text in page titles (`document.title`) or browser notifications.
 - No analytics or telemetry.
 - Do not fabricate model results.
 - Mock results must visibly display the label "Simulated".
@@ -156,7 +158,7 @@ In Stage 8, the two product scenes remain:
 
 The web application cannot directly access private conversations inside WhatsApp or other messaging applications. Do not claim that it can.
 
-A browser extension is future scope (do not build it in the current roadmap). Do not add Android applications, URL scanning, or unrelated file-scanning features.
+Future scope (do not build in the current roadmap): browser extension, URL and file scanning, video, screenshot text reading, and face matching. Also do not add Android applications. (Image safety checks on user-selected or attached JPEG, PNG, and WebP images are in scope under Stage 6.)
 
 ## 6. Development Roadmap
 
@@ -185,7 +187,7 @@ A browser extension is future scope (do not build it in the current roadmap). Do
 - Add an **"Expected signer fingerprint"** field in the verifier (never filled from the package). Show `"Signer confirmed"` only on an exact match; otherwise show `"Signer not confirmed"`. Let the user copy her own signer fingerprint from Evidence to share separately.
 - Without a valid timestamp receipt, state clearly that earlier removal or rewriting cannot be ruled out.
 
-FastAPI timestamp endpoints (strictly separated from the optional Stage 6 AI review route):
+FastAPI timestamp endpoints (strictly separated from the Stage 4 Telegram relay and the optional Stage 9 AI review route):
 1. `POST /timestamp`: accept only a SHA-256 hash (`extra="forbid"`) and return it with server time and server signature.
 2. `POST /verify`: accept only `hash`, `serverTime`, and `signature` (`extra="forbid"`) and verify the timestamp receipt.
 
@@ -197,26 +199,37 @@ If offline, show "Not yet timestamped" and retry later.
 
 Tests must confirm that changing, deleting (first, middle, or **last** record), reordering records, or **re-signing with a different key** causes verification failure.
 
-### Stage 3: Abuse Detection and Refusal Tracking
+### Stage 3: Detection, Early Warning, Private Details, and Hiding
 
 - Run detection in an on-device Web Worker.
 - Use on-device rules and a small multilingual ONNX model to decide Allow, Warn, or Hold, working fully offline.
 - Before selecting a model, present options with licence, size, how each runs in the browser, and Hindi, Hinglish, and Telugu support (noting what is unverified). Run a small test of realistic options, including harmless friendly chats, before choosing.
 - Include explicit rules for threats, clear refusals (such as "I said stop"), continued pressure after a refusal, and requests or exposure of phone numbers or addresses.
+- **Early warning**: detect friendly chat turning into probing, pressure, and threats across a conversation. Compare where a single-message check first reacts with where early warning warns, using real results only.
+- **Private details protection**: detect Aadhaar, PAN, bank account with IFSC, card number, UPI ID, OTP, phone number, and address.
+  - Mask on screen by default; tap to reveal; automatically re-mask after 10 seconds.
+  - Copying text keeps the mask.
+  - Developers never receive private details: mask logs, console output, errors, and test output.
+  - Keep unmasked originals only in encrypted evidence and encrypted export, and show a warning before export.
+- **Discreet safety controls**:
+  - Quick hide button: small floating button at the bottom left of Inbox, Case, and Evidence (do not change the header; keep bottom spacing so it covers no content on phones).
+  - Auto-lock vault on inactivity.
+  - Never include message text in page titles or notifications.
 - Categories:
   - Threat.
   - Sexual harassment.
   - Coercion/blackmail.
   - Request for personal information.
   - Refusal / pressure after refusal.
+  - Early-warning escalation (friendly chat turning into probing/pressure/threats).
   - None.
   - Inconclusive.
 - Actions: Allow, Warn, Hold.
-- Add **Protected View** for held messages. Release must always be available with one tap and must explain why it happened.
+- Add **Protected View** for held messages. Clicking `"Release message"` opens one confirmation (`"Keep hidden"` by default, `"Show message"` to reveal) and explains why it was held.
 - Provide an evaluation script and labelled test-set template.
 - Report precision, recall, misses, false alarms (false positives), and inference time per message per language.
 
-### Stage 3A: Telegram Live Messages
+### Stage 4: Telegram Live Messages (formerly Stage 3A)
 
 Built after Stage 3 detection:
 - Use a Telegram connected business bot with the FastAPI backend running locally on the user's own laptop.
@@ -229,7 +242,7 @@ Built after Stage 3 detection:
 - Keep demo data as a separate, clearly labelled mode.
 - VYRA still cannot read WhatsApp (do not claim that it can).
 
-### Stage 4: On-Device Account Linking
+### Stage 5: On-Device Account Linking
 
 Identify possible relationships on device using:
 - Similar wording.
@@ -243,43 +256,33 @@ Links are leads, not proof of shared ownership or coordination.
 
 Test harmless look-alikes to identify false links.
 
-### Stage 5: Manipulated Image Check
+### Stage 6: Image Safety and Manipulated Image Check
 
-- Use an on-device ONNX classifier.
-- Present model options with licence, size, and known limitations before selection.
-- Results must be:
-  - Likely manipulated.
-  - No sign found.
-  - Inconclusive.
-- Never claim an image is definitively real or fake.
-- Test unseen generators and report misses.
-- Use only consenting team members or synthetic non-real faces.
-- Never use explicit content.
+- **Image safety (before viewing or analysis)**:
+  - No auto-download or auto-open.
+  - Check actual file type by reading file bytes (magic bytes), not file extension or MIME header alone.
+  - Allow only JPEG, PNG, and WebP, with enforced size limits.
+  - Decode inside a Web Worker.
+  - Display a re-encoded copy rather than raw untrusted image bytes.
+  - Never label an image `"safe"` or `"virus-free"`.
+- **Manipulated image check**:
+  - Use an on-device ONNX classifier.
+  - Present model options with licence, size, and known limitations before selection.
+  - Results must be:
+    - Likely manipulated.
+    - No sign found.
+    - Inconclusive.
+  - Never claim an image is definitively real or fake.
+  - Test unseen generators and report misses.
+  - Use only consenting team members or synthetic non-real faces.
+  - Never use explicit content.
 
-### Stage 6: Consented Cloud AI Review
+### Stage 7: Complaint Helper and Pack
 
-After on-device linking and checks, add an optional, consented AI review of the whole case through OpenRouter, via the backend:
-- Replace handles with `Account A`, `B`, and `C`, remove personal details, and show the exact redacted text to the user before sending. Send no images.
-- Require zero data retention and deny data collection on every request. Never relax these settings.
-- Treat all message text as **untrusted data** (prompt-injection resistant; never treat quoted content as instructions).
-- Every AI claim must cite message IDs and quotes. Code verifies them against the **exact redacted text sent** and drops any claim that does not match. The user can reject any claim.
-- AI output **triggers no actions**, **never lowers a local warning**, and never releases, deletes, or changes evidence.
-
-### Stage 7: Approved Patterns
-
-- User-approved patterns from review become local on-device rules.
-- Approved patterns can only **Warn** (never Hold or suppress).
-- Approved patterns never lower an existing local warning or modify evidence.
-
-### Stage 8: 3D Visualisations
-
-Implement exactly the two approved scenes:
-1. Attack Graph.
-2. Evidence Chain.
-
-Both must have 2D alternatives.
-
-### Stage 9: Complaint Pack
+Include a calm **"What now?"** card with immediate options and clear contacts:
+- `1930` (cybercrime helpline).
+- Emergency `112`.
+- `cybercrime.gov.in`.
 
 Generate:
 - Plain-language incident summary.
@@ -292,12 +295,28 @@ Users must review and send everything themselves. VYRA must not submit complaint
 
 For morphed, sexual, or impersonating images, the project specification references a two-hour platform response requirement under India's IT Rules. Verify the exact official wording and applicability before displaying it as a legal claim. Do not apply it to unrelated content.
 
-Provide:
-- 1930.
-- Emergency 112.
-- cybercrime.gov.in.
+### Stage 8: Attack Graph and 3D Visualisations
 
-### Stage 10: Demo and Validation
+Implement exactly the two approved scenes:
+1. **Attack Graph**: accounts, messages, and images as spatial nodes with reasons shown for each link, plus an accessible list view.
+2. **Evidence Chain**: solid sequential blocks; visibly breaks at the first altered record, with an accessible 2D alternative.
+
+### Stage 9: Consented Cloud AI Review
+
+After on-device checks, add an optional, consented AI review of the whole case through OpenRouter, via the backend:
+- Replace handles with `Account A`, `B`, and `C`, remove personal details, and show the exact redacted text preview to the user before sending. Send no images.
+- Require zero data retention and deny data collection on every request. Never relax these settings.
+- Treat all message text as **untrusted data** (prompt-injection resistant; never treat quoted content as instructions).
+- Every AI claim must cite message IDs and quotes. Code verifies them against the **exact redacted text sent** and drops any claim that does not match. The user can reject any claim.
+- AI output **triggers no actions**, **never lowers a local warning**, and never releases, deletes, or changes evidence.
+
+### Stage 10: Approved Patterns
+
+- User-approved patterns from review become local on-device rules.
+- Approved patterns can only **Warn** (never Hold or suppress).
+- Approved patterns never lower an existing local warning or modify evidence.
+
+### Stage 11: Demo and Validation
 
 The fixed demonstration should show:
 1. Three accounts escalating against one user.
