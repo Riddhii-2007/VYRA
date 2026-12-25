@@ -21,6 +21,14 @@ import {
   type TimelineBurst,
 } from '../utils/timeline';
 import { ImageIcon } from '../components/Icons';
+import { MaskedMessageText } from '../components/MaskedMessageText';
+import { ProtectedMessageGate } from '../components/ProtectedMessageGate';
+import { maskPrivateDetails } from '../detection/privateDetails';
+import {
+  CATEGORY_LABELS,
+  formatInferenceMs,
+  type MessageDetectionResult,
+} from '../detection/types';
 import type { ScreenLoadState } from './InboxScreen';
 
 interface CaseScreenProps {
@@ -35,6 +43,9 @@ interface CaseScreenProps {
   onUpdateUserNote: (note: string) => void;
   onGoToInbox: () => void;
   onRestoreDemoCase: () => void;
+  detectionResults?: Map<string, MessageDetectionResult>;
+  releasedMessageIds?: Set<string>;
+  onToggleReleaseMessage?: (messageId: string) => void;
 }
 
 function formatAxisTick(timeMs: number, isBurstMode: boolean): string {
@@ -61,6 +72,9 @@ export function CaseScreen({
   onUpdateUserNote,
   onGoToInbox,
   onRestoreDemoCase,
+  detectionResults,
+  releasedMessageIds,
+  onToggleReleaseMessage,
 }: CaseScreenProps) {
   const [draftNote, setDraftNote] = useState(incident.userNote);
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
@@ -678,7 +692,10 @@ export function CaseScreen({
                                       )}`}
                                       lang={htmlLangForLanguage(msg.language)}
                                     >
-                                      {msg.text}
+                                      {detectionResults?.get(msg.id)?.action ===
+                                        'hold' && !releasedMessageIds?.has(msg.id)
+                                        ? 'Held in Protected View (Rule-based).'
+                                        : maskPrivateDetails(msg.text)}
                                     </span>
                                   </span>
                                 </button>
@@ -742,14 +759,66 @@ export function CaseScreen({
                       </span>
                     </div>
 
-                    <p
-                      className={`case-reader-text ${scriptClassForLanguage(
-                        selectedMessage.language
-                      )}`}
-                      lang={htmlLangForLanguage(selectedMessage.language)}
-                    >
-                      {selectedMessage.text}
-                    </p>
+                    {(() => {
+                      const detection = detectionResults?.get(selectedMessage.id);
+                      const isHeld = detection?.action === 'hold';
+                      const isReleased =
+                        releasedMessageIds?.has(selectedMessage.id) ?? false;
+                      if (isHeld && !isReleased && detection) {
+                        return (
+                          <div className="my-3">
+                            <ProtectedMessageGate
+                              detection={detection}
+                              onConfirmRelease={() =>
+                                onToggleReleaseMessage?.(selectedMessage.id)
+                              }
+                            />
+                          </div>
+                        );
+                      }
+                      return (
+                        <>
+                          {detection && isHeld && isReleased && (
+                            <div
+                              className="media-placeholder mb-3"
+                              role="note"
+                              style={{
+                                borderLeft: '3px solid var(--color-danger)',
+                              }}
+                            >
+                              <p className="media-placeholder-title">
+                                Rule-based: Hold (released by you) ·{' '}
+                                {CATEGORY_LABELS[detection.category]}
+                              </p>
+                              <p className="media-placeholder-meta">
+                                {detection.reason} (
+                                {formatInferenceMs(detection.inferenceMs)})
+                              </p>
+                              {onToggleReleaseMessage && (
+                                <div className="mt-2">
+                                  <button
+                                    type="button"
+                                    className="btn btn-quiet btn-sm"
+                                    onClick={() =>
+                                      onToggleReleaseMessage(selectedMessage.id)
+                                    }
+                                  >
+                                    Hide again
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                          <MaskedMessageText
+                            text={selectedMessage.text}
+                            className={`case-reader-text ${scriptClassForLanguage(
+                              selectedMessage.language
+                            )}`}
+                            lang={htmlLangForLanguage(selectedMessage.language)}
+                          />
+                        </>
+                      );
+                    })()}
 
                     {selectedMedia.map((item) => (
                       <div key={item.id} className="media-placeholder">

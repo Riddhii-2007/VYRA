@@ -74,9 +74,96 @@ describe('VYRA locked intro and restyled screens', () => {
     ).toBeInTheDocument();
     expect(screen.getAllByText('Simulated environment')).toHaveLength(1);
     expect(
-      screen.getAllByText('Messages have not been analysed yet.')
+      screen.getAllByText('Rule-based check active. Results are signals, not proof.')
     ).toHaveLength(1);
     expect(screen.queryByText('Not analysed')).not.toBeInTheDocument();
+  });
+
+  it('checks a pasted message immediately, shows Protected View, and releases with one tap', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await enterInbox(user);
+
+    await user.click(screen.getByRole('button', { name: 'Check a new message' }));
+    await user.type(
+      screen.getByLabelText('Message text'),
+      'We know where you live. Watch your back.'
+    );
+    await user.click(screen.getByRole('button', { name: 'Add and check' }));
+
+    const protectedBox = await screen.findByRole('region', {
+      name: 'Protected View',
+    });
+    expect(protectedBox).toHaveTextContent(/Rule-based/i);
+    expect(protectedBox).toHaveTextContent(/Threat/i);
+    expect(
+      screen.queryByText('We know where you live. Watch your back.')
+    ).not.toBeInTheDocument();
+
+    // Release opens confirmation with Keep hidden focused by default
+    await user.click(
+      within(protectedBox).getByRole('button', { name: 'Release message' })
+    );
+    const keepHiddenBtn = within(protectedBox).getByRole('button', {
+      name: 'Keep hidden',
+    });
+    expect(keepHiddenBtn).toHaveFocus();
+    await user.click(keepHiddenBtn);
+    expect(
+      screen.queryByText('We know where you live. Watch your back.')
+    ).not.toBeInTheDocument();
+
+    // Confirm Show message reveals the text in the reader and shows Hide again
+    const reader = screen.getByLabelText('Selected thread');
+    await user.click(
+      within(protectedBox).getByRole('button', { name: 'Release message' })
+    );
+    await user.click(
+      within(protectedBox).getByRole('button', { name: 'Show message' })
+    );
+    expect(
+      within(reader).getByText('We know where you live. Watch your back.')
+    ).toBeInTheDocument();
+    expect(within(reader).getByRole('button', { name: 'Hide again' })).toBeInTheDocument();
+    expect(within(reader).getAllByText(/under 1 ms/i).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Detection timing \(Rule-based/i)).toBeInTheDocument();
+  });
+
+  it('hides held messages in Case and Evidence and supports floating Quick hide without altering header', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await enterInbox(user);
+
+    const header = screen.getByRole('banner');
+    expect(
+      within(header).queryByRole('button', { name: 'Quick hide' })
+    ).not.toBeInTheDocument();
+
+    // Held demo message msg-015 is hidden in Case and Evidence until released
+    const nav = screen.getByRole('navigation', { name: 'Primary' });
+    await user.click(within(nav).getByRole('button', { name: /Case/i }));
+    expect(
+      screen.queryByText(/We know where your morning bus stops/i)
+    ).not.toBeInTheDocument();
+
+    await user.click(within(nav).getByRole('button', { name: /Evidence/i }));
+    expect(
+      screen.getAllByText(/Held in Protected View/i).length
+    ).toBeGreaterThan(0);
+
+    // Floating Quick hide switches to neutral Notes screen and updates title
+    await user.click(screen.getByRole('button', { name: 'Quick hide' }));
+    expect(document.title).toBe('Notes');
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Notes' })
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Evidence log')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Return' }));
+    expect(document.title).toBe('VYRA');
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Evidence log' })
+    ).toBeInTheDocument();
   });
 
   it('filters threads and supports clearing the empty state', async () => {

@@ -1,5 +1,19 @@
-import { useMemo, useRef, useState, type CSSProperties } from 'react';
+import {
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from 'react';
 import '../styles/inbox3d.css';
+import {
+  CATEGORY_LABELS,
+  formatInferenceMs,
+  type MessageDetectionResult,
+} from '../detection/types';
+import { maskPrivateDetails } from '../detection/privateDetails';
+import { MaskedMessageText } from '../components/MaskedMessageText';
+import { ProtectedMessageGate } from '../components/ProtectedMessageGate';
 import {
   LANGUAGE_LABELS,
   type Account,
@@ -32,6 +46,13 @@ export const INITIAL_INBOX_VIEW_STATE: InboxViewState = {
   mobileView: 'list',
 };
 
+export interface NewDemoMessageDraft {
+  text: string;
+  threadId: string;
+  direction: 'incoming' | 'outgoing';
+  language: LanguageCode;
+}
+
 interface InboxScreenProps {
   accounts: Account[];
   messages: Message[];
@@ -44,6 +65,16 @@ interface InboxScreenProps {
   /** Optional controlled state so filters and selection survive tab switches. */
   viewState?: InboxViewState;
   onViewStateChange?: (next: InboxViewState) => void;
+  /** Optional Stage 3 rule-based detection state from the Web Worker. */
+  detectionResults?: Map<string, MessageDetectionResult>;
+  detectionMeta?: {
+    runtime: 'web_worker' | 'fallback';
+    totalMs: number;
+    busy: boolean;
+  };
+  releasedMessageIds?: Set<string>;
+  onToggleReleaseMessage?: (messageId: string) => void;
+  onAddDemoMessage?: (draft: NewDemoMessageDraft) => void;
 }
 
 interface ThreadSummary {
@@ -65,10 +96,22 @@ export function InboxScreen({
   onToggleSaveMessage,
   viewState,
   onViewStateChange,
+  detectionResults,
+  detectionMeta,
+  releasedMessageIds,
+  onToggleReleaseMessage,
+  onAddDemoMessage,
 }: InboxScreenProps) {
   const [localViewState, setLocalViewState] = useState<InboxViewState>(
     INITIAL_INBOX_VIEW_STATE
   );
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [draftText, setDraftText] = useState('');
+  const [draftThreadId, setDraftThreadId] = useState('thr-new-test');
+  const [draftDirection, setDraftDirection] = useState<'incoming' | 'outgoing'>(
+    'incoming'
+  );
+  const [draftLanguage, setDraftLanguage] = useState<LanguageCode>('en');
   const activeState = viewState ?? localViewState;
 
   const readerHeadingRef = useRef<HTMLHeadingElement | null>(null);
@@ -194,6 +237,56 @@ export function InboxScreen({
     });
   }
 
+  function handleAddMessageSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const cleaned = draftText.trim();
+    if (!cleaned || !onAddDemoMessage) {
+      return;
+    }
+    onAddDemoMessage({
+      text: cleaned,
+      threadId: draftThreadId,
+      direction: draftDirection,
+      language: draftLanguage,
+    });
+    setDraftText('');
+    setComposerOpen(false);
+  }
+
+  function renderDetectionLine(result: MessageDetectionResult) {
+    const msText = formatInferenceMs(result.inferenceMs);
+    const categoryText = CATEGORY_LABELS[result.category];
+
+    if (result.action === 'allow') {
+      return (
+        <p className="message-meta-inline">
+          Rule-based:{' '}
+          {result.category === 'refusal' ? 'Refusal noted (Allow)' : 'Allow'} ·{' '}
+          {msText}
+        </p>
+      );
+    }
+
+    if (result.action === 'warn') {
+      return (
+        <div
+          className="media-placeholder"
+          role="note"
+          style={{ borderLeft: '3px solid var(--color-warning)' }}
+        >
+          <p className="media-placeholder-title">
+            Rule-based: Warn · {categoryText}
+          </p>
+          <p className="media-placeholder-meta">
+            {result.reason} ({msText})
+          </p>
+        </div>
+      );
+    }
+
+    return null;
+  }
+
   return (
     <section aria-labelledby="inbox-heading">
       <div className="screen-header">
@@ -285,7 +378,133 @@ export function InboxScreen({
                 Clear filters
               </button>
             )}
+
+            {onAddDemoMessage && (
+              <button
+                type="button"
+                className={
+                  composerOpen ? 'btn btn-quiet btn-sm' : 'btn btn-primary btn-sm'
+                }
+                aria-expanded={composerOpen}
+                onClick={() => setComposerOpen((open) => !open)}
+              >
+                {composerOpen ? 'Close message checker' : 'Check a new message'}
+              </button>
+            )}
           </div>
+
+          {onAddDemoMessage && composerOpen && (
+            <form
+              className="state-panel mt-4"
+              onSubmit={handleAddMessageSubmit}
+              aria-label="Add and check a message"
+            >
+              <h3 className="mb-2">Check a new message (Rule-based)</h3>
+              <p className="media-placeholder-meta mb-3">
+                Type or paste a message into this demo inbox to check it on
+                device right away. Nothing leaves your device, and it is not
+                saved to Case or Evidence unless you choose Save to case.
+              </p>
+
+              <div className="filter-field mb-3">
+                <label htmlFor="checker-text" className="filter-label">
+                  Message text
+                </label>
+                <textarea
+                  id="checker-text"
+                  className="field-input"
+                  rows={3}
+                  value={draftText}
+                  onChange={(e) => setDraftText(e.target.value)}
+                  placeholder="Type or paste a message in English, Hindi, Hinglish, or Telugu"
+                  required
+                />
+              </div>
+
+              <div className="inbox-filters mb-3">
+                <div className="filter-field">
+                  <label htmlFor="checker-thread" className="filter-label">
+                    Conversation
+                  </label>
+                  <select
+                    id="checker-thread"
+                    className="field-select"
+                    value={draftThreadId}
+                    onChange={(e) => setDraftThreadId(e.target.value)}
+                  >
+                    <option value="thr-new-test">New test sender</option>
+                    {threads.map((thread) => (
+                      <option key={thread.threadId} value={thread.threadId}>
+                        {thread.primaryAccount.displayName} (
+                        {thread.primaryAccount.handle})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="filter-field">
+                  <label htmlFor="checker-direction" className="filter-label">
+                    Direction
+                  </label>
+                  <select
+                    id="checker-direction"
+                    className="field-select"
+                    value={draftDirection}
+                    onChange={(e) =>
+                      setDraftDirection(
+                        e.target.value as 'incoming' | 'outgoing'
+                      )
+                    }
+                  >
+                    <option value="incoming">Incoming message</option>
+                    <option value="outgoing">Your reply</option>
+                  </select>
+                </div>
+
+                <div className="filter-field">
+                  <label htmlFor="checker-language" className="filter-label">
+                    Language
+                  </label>
+                  <select
+                    id="checker-language"
+                    className="field-select"
+                    value={draftLanguage}
+                    onChange={(e) =>
+                      setDraftLanguage(e.target.value as LanguageCode)
+                    }
+                  >
+                    {(Object.keys(LANGUAGE_LABELS) as LanguageCode[]).map(
+                      (code) => (
+                        <option key={code} value={code}>
+                          {LANGUAGE_LABELS[code]}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-sm"
+                  disabled={draftText.trim().length === 0}
+                >
+                  Add and check
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-sm"
+                  onClick={() => {
+                    setDraftText('');
+                    setComposerOpen(false);
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
 
           {messages.length === 0 ? (
             <div className="state-panel mt-6">
@@ -330,6 +549,16 @@ export function InboxScreen({
                     const savedCount = thread.messages.filter((m) =>
                       savedSet.has(m.id)
                     ).length;
+                    const heldCount = detectionResults
+                      ? thread.messages.filter(
+                          (m) => detectionResults.get(m.id)?.action === 'hold'
+                        ).length
+                      : 0;
+                    const warnCount = detectionResults
+                      ? thread.messages.filter(
+                          (m) => detectionResults.get(m.id)?.action === 'warn'
+                        ).length
+                      : 0;
 
                     return (
                       <li
@@ -374,12 +603,26 @@ export function InboxScreen({
                               thread.latestMessage.language
                             )}
                           >
-                            {thread.latestMessage.text}
+                            {detectionResults?.get(thread.latestMessage.id)
+                              ?.action === 'hold' &&
+                            !releasedMessageIds?.has(thread.latestMessage.id)
+                              ? 'Held in Protected View (Rule-based).'
+                              : maskPrivateDetails(thread.latestMessage.text)}
                           </p>
 
-                          {savedCount > 0 && (
+                          {(savedCount > 0 ||
+                            heldCount > 0 ||
+                            warnCount > 0) && (
                             <div className="thread-saved-note">
-                              {savedCount} saved to case
+                              {[
+                                savedCount > 0
+                                  ? `${savedCount} saved to case`
+                                  : null,
+                                heldCount > 0 ? `${heldCount} held` : null,
+                                warnCount > 0 ? `${warnCount} warn` : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
                             </div>
                           )}
                         </button>
@@ -413,8 +656,38 @@ export function InboxScreen({
                       {activeThread.primaryAccount.contextNote}
                     </p>
                     <p className="reader-analysis-note">
-                      Messages have not been analysed yet.
+                      {detectionResults
+                        ? detectionMeta?.busy
+                          ? 'Running rule-based check on device...'
+                          : 'Rule-based check active. Results are signals, not proof.'
+                        : 'Messages have not been analysed yet.'}
                     </p>
+                    {detectionResults && detectionMeta && (
+                      <details className="mt-2">
+                        <summary className="message-meta-inline">
+                          Detection timing (Rule-based ·{' '}
+                          {formatInferenceMs(detectionMeta.totalMs)} total)
+                        </summary>
+                        <div className="media-placeholder mt-2">
+                          <p className="media-placeholder-meta">
+                            Runtime:{' '}
+                            {detectionMeta.runtime === 'web_worker'
+                              ? 'Web Worker (off main thread)'
+                              : 'Local fallback (no Worker API)'}
+                          </p>
+                          <p className="media-placeholder-meta">
+                            {activeThread.messages
+                              .map((m) => {
+                                const res = detectionResults.get(m.id);
+                                return res
+                                  ? `${m.id}: ${res.action} (${formatInferenceMs(res.inferenceMs)})`
+                                  : `${m.id}: pending`;
+                              })
+                              .join(' · ')}
+                          </p>
+                        </div>
+                      </details>
+                    )}
                   </div>
 
                   <div
@@ -430,6 +703,10 @@ export function InboxScreen({
                       const staggerStyle = {
                         '--inbox3d-index': Math.min(msgIndex, 8),
                       } as CSSProperties;
+                      const detection = detectionResults?.get(msg.id);
+                      const isHeld = detection?.action === 'hold';
+                      const isReleased = releasedMessageIds?.has(msg.id) ?? false;
+                      const isProtected = Boolean(isHeld && !isReleased);
 
                       return (
                         <article
@@ -453,30 +730,74 @@ export function InboxScreen({
                             </span>
                           </div>
 
-                          <p
-                            className={`message-body ${scriptClassForLanguage(
-                              msg.language
-                            )}`}
-                            lang={htmlLangForLanguage(msg.language)}
-                          >
-                            {msg.text}
-                          </p>
+                          {isProtected && detection ? (
+                            <ProtectedMessageGate
+                              detection={detection}
+                              onConfirmRelease={() =>
+                                onToggleReleaseMessage?.(msg.id)
+                              }
+                            />
+                          ) : (
+                            <>
+                              {detection && isHeld && isReleased && (
+                                <div
+                                  className="media-placeholder"
+                                  role="note"
+                                  style={{
+                                    borderLeft: '3px solid var(--color-danger)',
+                                  }}
+                                >
+                                  <p className="media-placeholder-title">
+                                    Rule-based: Hold (released by you) ·{' '}
+                                    {CATEGORY_LABELS[detection.category]}
+                                  </p>
+                                  <p className="media-placeholder-meta">
+                                    {detection.reason} (
+                                    {formatInferenceMs(detection.inferenceMs)})
+                                  </p>
+                                  {onToggleReleaseMessage && (
+                                    <div className="mt-2">
+                                      <button
+                                        type="button"
+                                        className="btn btn-quiet btn-sm"
+                                        onClick={() =>
+                                          onToggleReleaseMessage(msg.id)
+                                        }
+                                      >
+                                        Hide again
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
 
-                          {attachedMedia.map((item) => (
-                            <div key={item.id} className="media-placeholder">
-                              <div className="media-placeholder-title">
-                                <ImageIcon size={16} />
-                                <span>{item.placeholderLabel}</span>
-                              </div>
-                              <p className="media-placeholder-meta">
-                                {item.fileName} · {item.width} × {item.height} ·{' '}
-                                {formatBytes(item.sizeBytes)}
-                              </p>
-                              <p className="media-placeholder-meta">
-                                {item.description}
-                              </p>
-                            </div>
-                          ))}
+                              {detection && !isHeld && renderDetectionLine(detection)}
+
+                              <MaskedMessageText
+                                text={msg.text}
+                                className={`message-body ${scriptClassForLanguage(
+                                  msg.language
+                                )}`}
+                                lang={htmlLangForLanguage(msg.language)}
+                              />
+
+                              {attachedMedia.map((item) => (
+                                <div key={item.id} className="media-placeholder">
+                                  <div className="media-placeholder-title">
+                                    <ImageIcon size={16} />
+                                    <span>{item.placeholderLabel}</span>
+                                  </div>
+                                  <p className="media-placeholder-meta">
+                                    {item.fileName} · {item.width} × {item.height} ·{' '}
+                                    {formatBytes(item.sizeBytes)}
+                                  </p>
+                                  <p className="media-placeholder-meta">
+                                    {item.description}
+                                  </p>
+                                </div>
+                              ))}
+                            </>
+                          )}
 
                           <div className="message-footer">
                             <span className="message-meta-inline">

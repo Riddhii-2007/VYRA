@@ -11,6 +11,13 @@ import {
   type SealedEvidenceEntry,
 } from '../crypto/chain-types';
 import { formatFullTime } from '../utils/format';
+import { MaskedMessageText } from '../components/MaskedMessageText';
+import { ProtectedMessageGate } from '../components/ProtectedMessageGate';
+import {
+  CATEGORY_LABELS,
+  formatInferenceMs,
+  type MessageDetectionResult,
+} from '../detection/types';
 import type { ScreenLoadState } from './InboxScreen';
 
 export interface EvidenceVaultProps {
@@ -46,6 +53,9 @@ interface EvidenceScreenProps {
   errorMessage?: string;
   onRetry?: () => void;
   vault?: EvidenceVaultProps;
+  detectionResults?: Map<string, MessageDetectionResult>;
+  releasedMessageIds?: Set<string>;
+  onToggleReleaseMessage?: (messageId: string) => void;
 }
 
 function shortHash(hash: string | null): string {
@@ -64,6 +74,9 @@ export function EvidenceScreen({
   errorMessage,
   onRetry,
   vault,
+  detectionResults,
+  releasedMessageIds,
+  onToggleReleaseMessage,
 }: EvidenceScreenProps) {
   const [typeFilter, setTypeFilter] = useState<'all' | 'message' | 'media'>('all');
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
@@ -113,6 +126,16 @@ export function EvidenceScreen({
     ? sealedByTarget.get(selectedRecord.sourceId) ?? null
     : null;
 
+  function isHeldRecord(record: EvidenceRecord): boolean {
+    if (record.sourceType !== 'message') {
+      return false;
+    }
+    return (
+      detectionResults?.get(record.sourceId)?.action === 'hold' &&
+      !releasedMessageIds?.has(record.sourceId)
+    );
+  }
+
   function describeSource(record: EvidenceRecord): string {
     if (record.sourceType === 'message') {
       const msg = messageById.get(record.sourceId);
@@ -120,7 +143,8 @@ export function EvidenceScreen({
         return record.sourceId;
       }
       const acc = accountById.get(msg.accountId);
-      return acc ? `${acc.displayName} (${acc.handle})` : msg.accountId;
+      const label = acc ? `${acc.displayName} (${acc.handle})` : msg.accountId;
+      return isHeldRecord(record) ? `${label} · Held in Protected View` : label;
     }
     const item = mediaById.get(record.sourceId);
     return item ? item.fileName : record.sourceId;
@@ -398,7 +422,21 @@ export function EvidenceScreen({
               )}
 
               {showExportBox && (
-                <div className="mt-4 flex flex-wrap items-end gap-3">
+                <div className="mt-4">
+                  <p
+                    className="mb-3"
+                    role="note"
+                    style={{
+                      color: 'var(--color-warning)',
+                      fontSize: 'var(--text-sm)',
+                    }}
+                  >
+                    Warning: unmasked originals of private details (such as
+                    Aadhaar, PAN, bank/IFSC, card, UPI, OTP, phone, or address)
+                    are kept inside encrypted evidence and encrypted export
+                    files. Anyone with the export passphrase can read them.
+                  </p>
+                  <div className="flex flex-wrap items-end gap-3">
                   <div className="filter-field" style={{ flex: '1 1 220px', maxWidth: '340px' }}>
                     <label htmlFor="export-passphrase" className="filter-label">
                       Separate export passphrase
@@ -425,6 +463,7 @@ export function EvidenceScreen({
                   >
                     Download encrypted pack
                   </button>
+                  </div>
                 </div>
               )}
 
@@ -708,6 +747,57 @@ export function EvidenceScreen({
                   <dt>Source</dt>
                   <dd>{describeSource(selectedRecord)}</dd>
                 </div>
+                {selectedRecord.sourceType === 'message' && (() => {
+                  const msg = messageById.get(selectedRecord.sourceId);
+                  if (!msg) {
+                    return null;
+                  }
+                  const detection = detectionResults?.get(msg.id);
+                  const isHeld = detection?.action === 'hold';
+                  const isReleased = releasedMessageIds?.has(msg.id) ?? false;
+                  return (
+                    <div>
+                      <dt>Message text</dt>
+                      <dd>
+                        {isHeld && !isReleased && detection ? (
+                          <ProtectedMessageGate
+                            detection={detection}
+                            onConfirmRelease={() =>
+                              onToggleReleaseMessage?.(msg.id)
+                            }
+                          />
+                        ) : (
+                          <>
+                            {detection && isHeld && isReleased && (
+                              <div className="mb-2">
+                                <span
+                                  className="message-meta-inline"
+                                  style={{ color: 'var(--color-danger)' }}
+                                >
+                                  Rule-based: Hold (released by you) ·{' '}
+                                  {CATEGORY_LABELS[detection.category]} (
+                                  {formatInferenceMs(detection.inferenceMs)})
+                                </span>{' '}
+                                {onToggleReleaseMessage && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-quiet btn-sm"
+                                    onClick={() =>
+                                      onToggleReleaseMessage(msg.id)
+                                    }
+                                  >
+                                    Hide again
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                            <MaskedMessageText text={msg.text} />
+                          </>
+                        )}
+                      </dd>
+                    </div>
+                  );
+                })()}
                 <div>
                   <dt>Record reference</dt>
                   <dd>{selectedRecord.sourceId}</dd>

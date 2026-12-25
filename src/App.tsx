@@ -10,7 +10,9 @@ import {
   DEMO_MEDIA,
   DEMO_MESSAGES,
 } from './data/demoData';
-import type { EvidenceRecord, Incident, ScreenId } from './types/domain';
+import type { Account, EvidenceRecord, Incident, Message, ScreenId } from './types/domain';
+import { RuleDetectionClient } from './detection/workerClient';
+import type { MessageDetectionResult } from './detection/types';
 import {
   appendChainEntry,
   hashBytes,
@@ -47,6 +49,7 @@ import {
   INITIAL_INBOX_VIEW_STATE,
   InboxScreen,
   type InboxViewState,
+  type NewDemoMessageDraft,
 } from './screens/InboxScreen';
 import { CaseScreen } from './screens/CaseScreen';
 import { EvidenceScreen } from './screens/EvidenceScreen';
@@ -96,13 +99,24 @@ export interface AppProps {
   };
 }
 
+const TEST_SENDER_ACCOUNT: Account = {
+  id: 'acc-test-sender',
+  handle: '@test_sender',
+  displayName: 'Test sender',
+  platform: 'Simulated messenger',
+  contextNote: 'User-entered test message in this demo inbox.',
+  createdAt: '2026-12-25T00:00:00+05:30',
+  isSimulated: true,
+};
+
 function buildEvidenceRecordsFromIncident(
   incident: Incident,
-  attachedMediaHashes: AttachedMediaMap
+  attachedMediaHashes: AttachedMediaMap,
+  allMessages: Message[]
 ): EvidenceRecord[] {
   const messageRecords: EvidenceRecord[] = incident.messageIds
     .map((messageId, index): EvidenceRecord | null => {
-      const msg = DEMO_MESSAGES.find((m) => m.id === messageId);
+      const msg = allMessages.find((m) => m.id === messageId);
       if (!msg) {
         return null;
       }
@@ -170,21 +184,27 @@ function buildEvidenceRecordsFromIncident(
   return [...messageRecords, ...mediaRecords, ...realAttachedRecords];
 }
 
-function deriveAccountIds(messageIds: string[]): string[] {
+function deriveAccountIds(
+  messageIds: string[],
+  allMessages: Message[]
+): string[] {
   return Array.from(
     new Set(
       messageIds
-        .map((id) => DEMO_MESSAGES.find((m) => m.id === id))
+        .map((id) => allMessages.find((m) => m.id === id))
         .filter((item) => item && item.direction === 'incoming')
         .map((item) => item!.accountId)
     )
   );
 }
 
-function deriveMediaIds(messageIds: string[]): string[] {
+function deriveMediaIds(
+  messageIds: string[],
+  allMessages: Message[]
+): string[] {
   const mediaIds = new Set<string>();
   for (const id of messageIds) {
-    const msg = DEMO_MESSAGES.find((m) => m.id === id);
+    const msg = allMessages.find((m) => m.id === id);
     if (!msg) {
       continue;
     }
@@ -210,6 +230,22 @@ export function App({ initialVaultState }: AppProps = {}) {
     INITIAL_INBOX_VIEW_STATE
   );
   const [undoState, setUndoState] = useState<UndoState | null>(null);
+  const [inboxMessages, setInboxMessages] = useState<Message[]>(DEMO_MESSAGES);
+  const [detectionResults, setDetectionResults] = useState<
+    Map<string, MessageDetectionResult>
+  >(() => new Map());
+  const [detectionMeta, setDetectionMeta] = useState<{
+    runtime: 'web_worker' | 'fallback';
+    totalMs: number;
+    busy: boolean;
+  }>({ runtime: 'web_worker', totalMs: 0, busy: true });
+  const [releasedMessageIds, setReleasedMessageIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [quickHidden, setQuickHidden] = useState(false);
+  const detectionClientRef = useRef<RuleDetectionClient | null>(null);
+  const inboxMessagesRef = useRef<Message[]>(inboxMessages);
+  inboxMessagesRef.current = inboxMessages;
 
   // Encrypted local vault & Stage 2 chain state
   const hasIdb = typeof indexedDB !== 'undefined';
@@ -254,6 +290,10 @@ export function App({ initialVaultState }: AppProps = {}) {
   const planeRef = useRef<FlyingPlaneHandle | null>(null);
 
   useEffect(() => {
+    document.title = quickHidden ? 'Notes' : 'VYRA';
+  }, [quickHidden]);
+
+  useEffect(() => {
     document.documentElement.classList.toggle('light', isLight);
     return () => {
       document.documentElement.classList.remove('light');
@@ -294,14 +334,60 @@ export function App({ initialVaultState }: AppProps = {}) {
     return () => window.removeEventListener('hashchange', syncHash);
   }, []);
 
+  useEffect(() => {
+    const client = new RuleDetectionClient();
+    detectionClientRef.current = client;
+    return () => {
+      client.dispose();
+      detectionClientRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const client = detectionClientRef.current;
+    if (!client) {
+      return;
+    }
+    let cancelled = false;
+    setDetectionMeta((prev) => ({ ...prev, busy: true }));
+    void client.analyze(inboxMessages).then((batch) => {
+      if (cancelled) {
+        return;
+      }
+      setDetectionResults(new Map(batch.results.map((r) => [r.messageId, r])));
+      setDetectionMeta({
+        runtime: batch.runtime,
+        totalMs: batch.totalMs,
+        busy: false,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [inboxMessages]);
+
+  const allAccounts = useMemo(() => {
+    const needsTestSender = inboxMessages.some(
+      (m) => m.accountId === TEST_SENDER_ACCOUNT.id
+    );
+    return needsTestSender
+      ? [...DEMO_ACCOUNTS, TEST_SENDER_ACCOUNT]
+      : DEMO_ACCOUNTS;
+  }, [inboxMessages]);
+
   const threadCount = useMemo(
-    () => new Set(DEMO_MESSAGES.map((m) => m.threadId)).size,
-    []
+    () => new Set(inboxMessages.map((m) => m.threadId)).size,
+    [inboxMessages]
   );
 
   const evidenceRecords = useMemo(
-    () => buildEvidenceRecordsFromIncident(incident, attachedMediaHashes),
-    [incident, attachedMediaHashes]
+    () =>
+      buildEvidenceRecordsFromIncident(
+        incident,
+        attachedMediaHashes,
+        inboxMessages
+      ),
+    [incident, attachedMediaHashes, inboxMessages]
   );
 
   function handleNavigate(nextView: AppView) {
@@ -524,8 +610,11 @@ export function App({ initialVaultState }: AppProps = {}) {
         const nextIncident: Incident = {
           ...incidentRef.current,
           messageIds: savedCase.messageIds,
-          mediaIds: deriveMediaIds(savedCase.messageIds),
-          accountIds: deriveAccountIds(savedCase.messageIds),
+          mediaIds: deriveMediaIds(savedCase.messageIds, inboxMessagesRef.current),
+          accountIds: deriveAccountIds(
+            savedCase.messageIds,
+            inboxMessagesRef.current
+          ),
           userNote: savedCase.userNote,
           updatedAt: savedCase.updatedAt,
         };
@@ -630,7 +719,7 @@ export function App({ initialVaultState }: AppProps = {}) {
           if (existingTargets.has(msgId)) {
             continue;
           }
-          const msg = DEMO_MESSAGES.find((m) => m.id === msgId);
+          const msg = inboxMessagesRef.current.find((m) => m.id === msgId);
           if (!msg) {
             continue;
           }
@@ -821,8 +910,66 @@ export function App({ initialVaultState }: AppProps = {}) {
     }
   }
 
+  function handleQuickHide() {
+    planeRef.current?.cancelFlight();
+    if (vaultKeyRef.current) {
+      handleLockVault();
+    }
+    setQuickHidden(true);
+  }
+
+  function handleToggleReleaseMessage(messageId: string) {
+    setReleasedMessageIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(messageId)) {
+        next.delete(messageId);
+      } else {
+        next.add(messageId);
+      }
+      return next;
+    });
+  }
+
+  function handleAddDemoMessage(draft: NewDemoMessageDraft) {
+    const now = new Date().toISOString();
+    const existingForThread = inboxMessagesRef.current.find(
+      (m) => m.threadId === draft.threadId && m.direction === 'incoming'
+    );
+    const accountId =
+      draft.direction === 'outgoing'
+        ? 'acc-meera'
+        : draft.threadId === 'thr-new-test'
+          ? TEST_SENDER_ACCOUNT.id
+          : existingForThread?.accountId ?? TEST_SENDER_ACCOUNT.id;
+
+    const newMsg: Message = {
+      id: `msg-user-${Date.now()}`,
+      accountId,
+      threadId: draft.threadId,
+      direction: draft.direction,
+      text: draft.text,
+      language: draft.language,
+      claimedAt: now,
+      importedAt: now,
+      mediaIds: [],
+      replyToId: null,
+      analysisStatus: 'not_analysed',
+      triageAction: null,
+      isSimulated: true,
+    };
+
+    setInboxMessages((prev) => [...prev, newMsg]);
+    setInboxViewState((prev) => ({
+      ...prev,
+      searchQuery: '',
+      languageFilter: 'all',
+      selectedThreadId: draft.threadId,
+      mobileView: 'reader',
+    }));
+  }
+
   function handleToggleSaveMessage(messageId: string) {
-    const msg = DEMO_MESSAGES.find((m) => m.id === messageId);
+    const msg = inboxMessagesRef.current.find((m) => m.id === messageId);
     void enqueueCaseMutation((latestIncident, latestAttached) => {
       const exists = latestIncident.messageIds.includes(messageId);
       const nextMessageIds = exists
@@ -832,8 +979,8 @@ export function App({ initialVaultState }: AppProps = {}) {
       const nextIncident: Incident = {
         ...latestIncident,
         messageIds: nextMessageIds,
-        mediaIds: deriveMediaIds(nextMessageIds),
-        accountIds: deriveAccountIds(nextMessageIds),
+        mediaIds: deriveMediaIds(nextMessageIds, inboxMessagesRef.current),
+        accountIds: deriveAccountIds(nextMessageIds, inboxMessagesRef.current),
         updatedAt: new Date().toISOString(),
       };
 
@@ -872,8 +1019,11 @@ export function App({ initialVaultState }: AppProps = {}) {
               nextIncident: {
                 ...currIncident,
                 messageIds: restoredIds,
-                mediaIds: deriveMediaIds(restoredIds),
-                accountIds: deriveAccountIds(restoredIds),
+                mediaIds: deriveMediaIds(restoredIds, inboxMessagesRef.current),
+                accountIds: deriveAccountIds(
+                  restoredIds,
+                  inboxMessagesRef.current
+                ),
                 updatedAt: new Date().toISOString(),
               },
               nextAttached: currAttached,
@@ -894,7 +1044,7 @@ export function App({ initialVaultState }: AppProps = {}) {
   }
 
   function handleRemoveMessageFromCase(messageId: string) {
-    const msg = DEMO_MESSAGES.find((m) => m.id === messageId);
+    const msg = inboxMessagesRef.current.find((m) => m.id === messageId);
     void enqueueCaseMutation((latestIncident, latestAttached) => {
       if (!latestIncident.messageIds.includes(messageId)) {
         return null;
@@ -905,8 +1055,8 @@ export function App({ initialVaultState }: AppProps = {}) {
       const nextIncident: Incident = {
         ...latestIncident,
         messageIds: nextMessageIds,
-        mediaIds: deriveMediaIds(nextMessageIds),
-        accountIds: deriveAccountIds(nextMessageIds),
+        mediaIds: deriveMediaIds(nextMessageIds, inboxMessagesRef.current),
+        accountIds: deriveAccountIds(nextMessageIds, inboxMessagesRef.current),
         updatedAt: new Date().toISOString(),
       };
 
@@ -933,8 +1083,11 @@ export function App({ initialVaultState }: AppProps = {}) {
               nextIncident: {
                 ...currIncident,
                 messageIds: restoredIds,
-                mediaIds: deriveMediaIds(restoredIds),
-                accountIds: deriveAccountIds(restoredIds),
+                mediaIds: deriveMediaIds(restoredIds, inboxMessagesRef.current),
+                accountIds: deriveAccountIds(
+                  restoredIds,
+                  inboxMessagesRef.current
+                ),
                 updatedAt: new Date().toISOString(),
               },
               nextAttached: currAttached,
@@ -990,8 +1143,8 @@ export function App({ initialVaultState }: AppProps = {}) {
         nextIncident: {
           ...latestIncident,
           messageIds: restoredIds,
-          mediaIds: deriveMediaIds(restoredIds),
-          accountIds: deriveAccountIds(restoredIds),
+          mediaIds: deriveMediaIds(restoredIds, inboxMessagesRef.current),
+          accountIds: deriveAccountIds(restoredIds, inboxMessagesRef.current),
           updatedAt: new Date().toISOString(),
         },
         nextAttached: latestAttached,
@@ -1001,8 +1154,11 @@ export function App({ initialVaultState }: AppProps = {}) {
             nextIncident: {
               ...currIncident,
               messageIds: previousIds,
-              mediaIds: deriveMediaIds(previousIds),
-              accountIds: deriveAccountIds(previousIds),
+              mediaIds: deriveMediaIds(previousIds, inboxMessagesRef.current),
+              accountIds: deriveAccountIds(
+                previousIds,
+                inboxMessagesRef.current
+              ),
               updatedAt: new Date().toISOString(),
             },
             nextAttached: currAttached,
@@ -1011,6 +1167,37 @@ export function App({ initialVaultState }: AppProps = {}) {
         },
       };
     });
+  }
+
+  if (quickHidden) {
+    return (
+      <main
+        className="app-main"
+        style={{ maxWidth: '720px', margin: '0 auto', padding: '32px 20px' }}
+        aria-label="Notes"
+      >
+        <h1 style={{ marginBottom: '12px' }}>Notes</h1>
+        <label htmlFor="quick-hide-scratch" className="sr-only">
+          Personal notes
+        </label>
+        <textarea
+          id="quick-hide-scratch"
+          className="field-input"
+          rows={10}
+          style={{ width: '100%' }}
+          placeholder="Shopping list, reminders, or notes..."
+        />
+        <div className="mt-4">
+          <button
+            type="button"
+            className="btn btn-quiet btn-sm"
+            onClick={() => setQuickHidden(false)}
+          >
+            Return
+          </button>
+        </div>
+      </main>
+    );
   }
 
   return (
@@ -1034,37 +1221,56 @@ export function App({ initialVaultState }: AppProps = {}) {
           switchRef={switchRef}
           onToggleClick={handleSwitchClick}
         >
+          <div
+            style={{
+              paddingBottom:
+                view === 'inbox' || view === 'case' || view === 'evidence'
+                  ? 'calc(104px + env(safe-area-inset-bottom, 0px))'
+                  : undefined,
+            }}
+          >
           {view === 'inbox' && (
             <InboxScreen
-              accounts={DEMO_ACCOUNTS}
-              messages={DEMO_MESSAGES}
+              accounts={allAccounts}
+              messages={inboxMessages}
               media={DEMO_MEDIA}
               savedMessageIds={incident.messageIds}
               viewState={inboxViewState}
               onViewStateChange={setInboxViewState}
               onToggleSaveMessage={handleToggleSaveMessage}
+              detectionResults={detectionResults}
+              detectionMeta={detectionMeta}
+              releasedMessageIds={releasedMessageIds}
+              onToggleReleaseMessage={handleToggleReleaseMessage}
+              onAddDemoMessage={handleAddDemoMessage}
             />
           )}
 
           {view === 'case' && (
             <CaseScreen
               incident={incident}
-              accounts={DEMO_ACCOUNTS}
-              messages={DEMO_MESSAGES}
+              accounts={allAccounts}
+              messages={inboxMessages}
               media={DEMO_MEDIA}
               onRemoveMessage={handleRemoveMessageFromCase}
               onUpdateUserNote={handleUpdateUserNote}
               onGoToInbox={() => handleNavigate('inbox')}
               onRestoreDemoCase={handleRestoreDemoCase}
+              detectionResults={detectionResults}
+              releasedMessageIds={releasedMessageIds}
+              onToggleReleaseMessage={handleToggleReleaseMessage}
             />
           )}
 
           {view === 'evidence' && (
             <EvidenceScreen
               records={evidenceRecords}
-              accounts={DEMO_ACCOUNTS}
-              messages={DEMO_MESSAGES}
+              accounts={allAccounts}
+              messages={inboxMessages}
               media={DEMO_MEDIA}
+              detectionResults={detectionResults}
+              releasedMessageIds={releasedMessageIds}
+              onToggleReleaseMessage={handleToggleReleaseMessage}
               vault={{
                 initialized: vaultInit,
                 unlocked: Boolean(vaultKey),
@@ -1119,6 +1325,25 @@ export function App({ initialVaultState }: AppProps = {}) {
                 </button>
               </div>
             </div>
+          )}
+          </div>
+
+          {(view === 'inbox' || view === 'case' || view === 'evidence') && (
+            <button
+              type="button"
+              className="btn btn-quiet btn-sm"
+              onClick={handleQuickHide}
+              style={{
+                position: 'fixed',
+                left: '16px',
+                bottom: 'calc(24px + env(safe-area-inset-bottom, 0px))',
+                zIndex: 25,
+                backgroundColor: 'var(--surface)',
+                border: '1px solid var(--line)',
+              }}
+            >
+              Quick hide
+            </button>
           )}
         </AppShell>
       )}
