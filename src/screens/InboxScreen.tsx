@@ -11,6 +11,7 @@ import {
   formatInferenceMs,
   type MessageDetectionResult,
 } from '../detection/types';
+import { compareEarlyWarning } from '../detection/earlyWarning';
 import { maskPrivateDetails } from '../detection/privateDetails';
 import { MaskedMessageText } from '../components/MaskedMessageText';
 import { ProtectedMessageGate } from '../components/ProtectedMessageGate';
@@ -75,6 +76,8 @@ interface InboxScreenProps {
   releasedMessageIds?: Set<string>;
   onToggleReleaseMessage?: (messageId: string) => void;
   onAddDemoMessage?: (draft: NewDemoMessageDraft) => void;
+  maskResetEpoch?: number;
+  onDetailRevealChange?: (hasRevealed: boolean) => void;
 }
 
 interface ThreadSummary {
@@ -101,6 +104,8 @@ export function InboxScreen({
   releasedMessageIds,
   onToggleReleaseMessage,
   onAddDemoMessage,
+  maskResetEpoch = 0,
+  onDetailRevealChange,
 }: InboxScreenProps) {
   const [localViewState, setLocalViewState] = useState<InboxViewState>(
     INITIAL_INBOX_VIEW_STATE
@@ -208,6 +213,13 @@ export function InboxScreen({
     }
     return filteredThreads[0] ?? null;
   }, [filteredThreads, activeState.selectedThreadId]);
+
+  const earlyWarning = useMemo(() => {
+    if (!detectionResults || !activeThread) {
+      return null;
+    }
+    return compareEarlyWarning(activeThread.messages);
+  }, [detectionResults, activeThread]);
 
   const hasFilters =
     activeState.searchQuery.trim().length > 0 ||
@@ -688,6 +700,50 @@ export function InboxScreen({
                         </div>
                       </details>
                     )}
+                    {detectionResults && earlyWarning && (
+                      <details className="mt-2">
+                        <summary className="message-meta-inline">
+                          Early warning comparison (Rule-based)
+                        </summary>
+                        <div className="media-placeholder mt-2">
+                          <p className="media-placeholder-meta">
+                            Single-message check first reacted:{' '}
+                            {earlyWarning.firstSingleReaction
+                              ? `${earlyWarning.firstSingleReaction.displayLabel} (${earlyWarning.firstSingleReaction.action} · ${CATEGORY_LABELS[earlyWarning.firstSingleReaction.category]})`
+                              : 'No warning'}
+                          </p>
+                          <p className="media-placeholder-meta">
+                            Build-up detection first warned:{' '}
+                            {earlyWarning.firstBuildUpWarning
+                              ? `${earlyWarning.firstBuildUpWarning.displayLabel} (${earlyWarning.firstBuildUpWarning.action} · ${CATEGORY_LABELS[earlyWarning.firstBuildUpWarning.category]})`
+                              : 'No warning'}
+                          </p>
+                          <p className="media-placeholder-meta">
+                            First Hold (single-message check):{' '}
+                            {earlyWarning.firstSingleHold
+                              ? `${earlyWarning.firstSingleHold.displayLabel} (${CATEGORY_LABELS[earlyWarning.firstSingleHold.category]})`
+                              : 'None'}
+                          </p>
+                          <p className="media-placeholder-meta">
+                            First Hold (build-up detection):{' '}
+                            {earlyWarning.firstBuildUpHold
+                              ? `${earlyWarning.firstBuildUpHold.displayLabel} (${CATEGORY_LABELS[earlyWarning.firstBuildUpHold.category]})`
+                              : 'None'}
+                          </p>
+                          <p className="media-placeholder-meta">
+                            {earlyWarning.summary}
+                          </p>
+                          <p className="media-placeholder-meta">
+                            {earlyWarning.rows
+                              .map(
+                                (row) =>
+                                  `${row.displayLabel}: single ${row.singleAction} → build-up ${row.buildUpAction}`
+                              )
+                              .join(' · ')}
+                          </p>
+                        </div>
+                      </details>
+                    )}
                   </div>
 
                   <div
@@ -775,6 +831,8 @@ export function InboxScreen({
 
                               <MaskedMessageText
                                 text={msg.text}
+                                resetEpoch={maskResetEpoch}
+                                onRevealChange={onDetailRevealChange}
                                 className={`message-body ${scriptClassForLanguage(
                                   msg.language
                                 )}`}

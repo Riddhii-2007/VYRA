@@ -166,6 +166,130 @@ describe('VYRA locked intro and restyled screens', () => {
     ).toBeInTheDocument();
   });
 
+  it('auto-locks after inactivity (and on wake/visibility), re-hides released and revealed items, and keeps typed text and unsaved notes', async () => {
+    const user = userEvent.setup();
+    let fakeNow = Date.now();
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => fakeNow);
+
+    try {
+      render(<App autoLockMs={180_000} />);
+      await enterInbox(user);
+
+      // Early warning comparison shows "Message N, time" instead of internal message IDs
+      const comparisonSummary = screen.getByText(
+        'Early warning comparison (Rule-based)'
+      );
+      await user.click(comparisonSummary);
+      const readerCol = screen.getByLabelText('Selected thread');
+      expect(
+        within(readerCol).getAllByText(/Message 1, /i).length
+      ).toBeGreaterThan(0);
+      const comparisonPanel = comparisonSummary.closest('details')!;
+      expect(comparisonPanel).not.toHaveTextContent(/msg-\d+/i);
+
+      // Add a message with a threat and a phone number, release it, and reveal the phone
+      await user.click(
+        screen.getByRole('button', { name: 'Check a new message' })
+      );
+      await user.type(
+        screen.getByLabelText('Message text'),
+        'We know where you live. Call 987-654-3210.'
+      );
+      await user.click(screen.getByRole('button', { name: 'Add and check' }));
+
+      const protectedBox = await screen.findByRole('region', {
+        name: 'Protected View',
+      });
+      await user.click(
+        within(protectedBox).getByRole('button', { name: 'Release message' })
+      );
+      await user.click(
+        within(protectedBox).getByRole('button', { name: 'Show message' })
+      );
+      const revealBtn = screen.getByRole('button', {
+        name: /Reveal Phone number for 10 seconds/i,
+      });
+      await user.click(revealBtn);
+      expect(screen.getByText('987-654-3210')).toBeInTheDocument();
+
+      // Leave an unsaved draft typed in the Inbox message checker
+      await user.click(
+        screen.getByRole('button', { name: 'Check a new message' })
+      );
+      await user.type(
+        screen.getByLabelText('Message text'),
+        'Unsaved draft message'
+      );
+
+      // Simulate laptop sleep / background tab returning after 4 minutes
+      fakeNow += 240_000;
+      document.dispatchEvent(new Event('visibilitychange'));
+
+      const notice = await screen.findByRole('status');
+      expect(notice).toHaveTextContent(/Locked after inactivity/i);
+      expect(notice.style.bottom).toContain('108px');
+
+      // Released message is re-hidden and revealed phone number is gone
+      expect(
+        screen.getByRole('region', { name: 'Protected View' })
+      ).toBeInTheDocument();
+      expect(screen.queryByText('987-654-3210')).not.toBeInTheDocument();
+
+      // Typed draft message survived auto-lock intact
+      expect(screen.getByLabelText('Message text')).toHaveValue(
+        'Unsaved draft message'
+      );
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('keeps an unsaved private note in Case across auto-lock', async () => {
+    const user = userEvent.setup();
+    let fakeNow = Date.now();
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => fakeNow);
+
+    try {
+      render(<App autoLockMs={180_000} />);
+      await enterInbox(user);
+
+      // Release held msg-015 so auto-lock has sensitive state to clear
+      await user.click(screen.getByRole('button', { name: /rohan/i }));
+      const protectedBoxes = await screen.findAllByRole('region', {
+        name: 'Protected View',
+      });
+      await user.click(
+        within(protectedBoxes[0]!).getByRole('button', {
+          name: 'Release message',
+        })
+      );
+      await user.click(
+        within(protectedBoxes[0]!).getByRole('button', {
+          name: 'Show message',
+        })
+      );
+
+      // Go to Case and type an unsaved private note
+      const nav = screen.getByRole('navigation', { name: 'Primary' });
+      await user.click(within(nav).getByRole('button', { name: /Case/i }));
+      const noteInput = screen.getByLabelText('Your private note');
+      await user.clear(noteInput);
+      await user.type(noteInput, 'Unsaved personal reminder');
+
+      fakeNow += 240_000;
+      document.dispatchEvent(new Event('visibilitychange'));
+
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        /Locked after inactivity/i
+      );
+      expect(screen.getByLabelText('Your private note')).toHaveValue(
+        'Unsaved personal reminder'
+      );
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
   it('filters threads and supports clearing the empty state', async () => {
     const user = userEvent.setup();
     render(<App />);

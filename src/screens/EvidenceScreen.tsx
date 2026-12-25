@@ -56,6 +56,8 @@ interface EvidenceScreenProps {
   detectionResults?: Map<string, MessageDetectionResult>;
   releasedMessageIds?: Set<string>;
   onToggleReleaseMessage?: (messageId: string) => void;
+  maskResetEpoch?: number;
+  onDetailRevealChange?: (hasRevealed: boolean) => void;
 }
 
 function shortHash(hash: string | null): string {
@@ -77,6 +79,8 @@ export function EvidenceScreen({
   detectionResults,
   releasedMessageIds,
   onToggleReleaseMessage,
+  maskResetEpoch = 0,
+  onDetailRevealChange,
 }: EvidenceScreenProps) {
   const [typeFilter, setTypeFilter] = useState<'all' | 'message' | 'media'>('all');
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
@@ -791,7 +795,11 @@ export function EvidenceScreen({
                                 )}
                               </div>
                             )}
-                            <MaskedMessageText text={msg.text} />
+                            <MaskedMessageText
+                              text={msg.text}
+                              resetEpoch={maskResetEpoch}
+                              onRevealChange={onDetailRevealChange}
+                            />
                           </>
                         )}
                       </dd>

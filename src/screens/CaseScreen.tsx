@@ -46,6 +46,8 @@ interface CaseScreenProps {
   detectionResults?: Map<string, MessageDetectionResult>;
   releasedMessageIds?: Set<string>;
   onToggleReleaseMessage?: (messageId: string) => void;
+  maskResetEpoch?: number;
+  onDetailRevealChange?: (hasRevealed: boolean) => void;
 }
 
 function formatAxisTick(timeMs: number, isBurstMode: boolean): string {
@@ -75,6 +77,8 @@ export function CaseScreen({
   detectionResults,
   releasedMessageIds,
   onToggleReleaseMessage,
+  maskResetEpoch = 0,
+  onDetailRevealChange,
 }: CaseScreenProps) {
   const [draftNote, setDraftNote] = useState(incident.userNote);
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
@@ -811,6 +815,8 @@ export function CaseScreen({
                           )}
                           <MaskedMessageText
                             text={selectedMessage.text}
+                            resetEpoch={maskResetEpoch}
+                            onRevealChange={onDetailRevealChange}
                             className={`case-reader-text ${scriptClassForLanguage(
                               selectedMessage.language
                             )}`}

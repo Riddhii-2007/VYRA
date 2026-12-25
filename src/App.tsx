@@ -97,6 +97,33 @@ export interface AppProps {
     ready: boolean;
     exists: boolean;
   };
+  /** Optional inactivity timeout override honored in dev/test builds only. */
+  autoLockMs?: number;
+}
+
+const DEFAULT_AUTO_LOCK_MS = 3 * 60 * 1000;
+
+function resolveAutoLockMs(propOverride?: number): number {
+  const isDevOrTest =
+    Boolean(import.meta.env.DEV) || import.meta.env.MODE === 'test';
+  if (!isDevOrTest) {
+    return DEFAULT_AUTO_LOCK_MS;
+  }
+  if (typeof propOverride === 'number' && propOverride >= 50) {
+    return propOverride;
+  }
+  if (typeof window !== 'undefined') {
+    const param = new URLSearchParams(window.location.search).get('autolockMs');
+    const parsedParam = param ? Number(param) : Number.NaN;
+    if (Number.isFinite(parsedParam) && parsedParam >= 50) {
+      return parsedParam;
+    }
+  }
+  const envVal = Number(import.meta.env.VITE_AUTO_LOCK_MS);
+  if (Number.isFinite(envVal) && envVal >= 50) {
+    return envVal;
+  }
+  return DEFAULT_AUTO_LOCK_MS;
 }
 
 const TEST_SENDER_ACCOUNT: Account = {
@@ -218,7 +245,11 @@ function deriveMediaIds(
 const INTEGRITY_LOCK_MESSAGE =
   'Vault integrity check failed. Changes, sealing, timestamping, and export are blocked until you reset the vault.';
 
-export function App({ initialVaultState }: AppProps = {}) {
+export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
+  const effectiveAutoLockMs = useMemo(
+    () => resolveAutoLockMs(autoLockMs),
+    [autoLockMs]
+  );
   const [view, setView] = useState<AppView>(() =>
     typeof window !== 'undefined' && window.location.hash === '#verify'
       ? 'verify'
@@ -242,10 +273,15 @@ export function App({ initialVaultState }: AppProps = {}) {
   const [releasedMessageIds, setReleasedMessageIds] = useState<Set<string>>(
     () => new Set()
   );
+  const [maskResetEpoch, setMaskResetEpoch] = useState(0);
   const [quickHidden, setQuickHidden] = useState(false);
   const detectionClientRef = useRef<RuleDetectionClient | null>(null);
   const inboxMessagesRef = useRef<Message[]>(inboxMessages);
+  const releasedMessageIdsRef = useRef<Set<string>>(releasedMessageIds);
+  const hasRevealedDetailRef = useRef(false);
+  const lastActivityAtRef = useRef(Date.now());
   inboxMessagesRef.current = inboxMessages;
+  releasedMessageIdsRef.current = releasedMessageIds;
 
   // Encrypted local vault & Stage 2 chain state
   const hasIdb = typeof indexedDB !== 'undefined';
@@ -639,7 +675,7 @@ export function App({ initialVaultState }: AppProps = {}) {
     }
   }
 
-  function handleLockVault() {
+  function handleLockVault(options?: { silent?: boolean }) {
     setVaultBusy(true);
     void writeQueueRef.current.whenIdle().then(() => {
       vaultKeyRef.current = null;
@@ -651,7 +687,9 @@ export function App({ initialVaultState }: AppProps = {}) {
       setSealedEntries([]);
       setVerification(null);
       setVaultIntegrityFailed(false);
-      setVaultStatus('Vault locked. Passphrase key cleared from memory.');
+      if (!options?.silent) {
+        setVaultStatus('Vault locked. Passphrase key cleared from memory.');
+      }
       setVaultError(null);
       setVaultBusy(false);
     });
@@ -910,11 +948,112 @@ export function App({ initialVaultState }: AppProps = {}) {
     }
   }
 
+  function handleAutoLock() {
+    const hadSensitiveState =
+      Boolean(vaultKeyRef.current) ||
+      releasedMessageIdsRef.current.size > 0 ||
+      hasRevealedDetailRef.current;
+
+    if (!hadSensitiveState) {
+      return;
+    }
+
+    planeRef.current?.cancelFlight();
+    if (vaultKeyRef.current) {
+      handleLockVault({ silent: true });
+    }
+    setReleasedMessageIds(new Set());
+    releasedMessageIdsRef.current = new Set();
+    hasRevealedDetailRef.current = false;
+    setMaskResetEpoch((prev) => prev + 1);
+    setUndoState({
+      label:
+        'Locked after inactivity. Released messages and private details are hidden again.',
+    });
+  }
+
+  useEffect(() => {
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    const handleAutoLockRef = handleAutoLock;
+
+    const scheduleTimer = () => {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
+      const elapsed = Date.now() - lastActivityAtRef.current;
+      const remaining = Math.max(0, effectiveAutoLockMs - elapsed);
+      timeoutId = setTimeout(() => {
+        if (Date.now() - lastActivityAtRef.current >= effectiveAutoLockMs) {
+          handleAutoLockRef();
+          lastActivityAtRef.current = Date.now();
+        }
+        scheduleTimer();
+      }, remaining);
+    };
+
+    const checkElapsedAndMaybeLock = () => {
+      if (Date.now() - lastActivityAtRef.current >= effectiveAutoLockMs) {
+        handleAutoLockRef();
+        lastActivityAtRef.current = Date.now();
+        scheduleTimer();
+        return true;
+      }
+      return false;
+    };
+
+    const handleActivity = () => {
+      // Check elapsed time BEFORE resetting the clock (handles wake from sleep)
+      if (!checkElapsedAndMaybeLock()) {
+        lastActivityAtRef.current = Date.now();
+        scheduleTimer();
+      }
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        checkElapsedAndMaybeLock();
+        scheduleTimer();
+      }
+    };
+
+    lastActivityAtRef.current = Date.now();
+    scheduleTimer();
+
+    window.addEventListener('pointerdown', handleActivity, { passive: true });
+    window.addEventListener('keydown', handleActivity);
+    window.addEventListener('touchstart', handleActivity, { passive: true });
+    window.addEventListener('scroll', handleActivity, { passive: true });
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    return () => {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
+      window.removeEventListener('pointerdown', handleActivity);
+      window.removeEventListener('keydown', handleActivity);
+      window.removeEventListener('touchstart', handleActivity);
+      window.removeEventListener('scroll', handleActivity);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
+  }, [effectiveAutoLockMs]);
+
+  function handleDetailRevealChange(hasRevealed: boolean) {
+    if (hasRevealed) {
+      hasRevealedDetailRef.current = true;
+    }
+  }
+
   function handleQuickHide() {
     planeRef.current?.cancelFlight();
     if (vaultKeyRef.current) {
-      handleLockVault();
+      handleLockVault({ silent: true });
     }
+    setReleasedMessageIds(new Set());
+    releasedMessageIdsRef.current = new Set();
+    hasRevealedDetailRef.current = false;
+    setMaskResetEpoch((prev) => prev + 1);
     setQuickHidden(true);
   }
 
@@ -1243,6 +1382,8 @@ export function App({ initialVaultState }: AppProps = {}) {
               releasedMessageIds={releasedMessageIds}
               onToggleReleaseMessage={handleToggleReleaseMessage}
               onAddDemoMessage={handleAddDemoMessage}
+              maskResetEpoch={maskResetEpoch}
+              onDetailRevealChange={handleDetailRevealChange}
             />
           )}
 
@@ -1259,6 +1400,8 @@ export function App({ initialVaultState }: AppProps = {}) {
               detectionResults={detectionResults}
               releasedMessageIds={releasedMessageIds}
               onToggleReleaseMessage={handleToggleReleaseMessage}
+              maskResetEpoch={maskResetEpoch}
+              onDetailRevealChange={handleDetailRevealChange}
             />
           )}
 
@@ -1271,6 +1414,8 @@ export function App({ initialVaultState }: AppProps = {}) {
               detectionResults={detectionResults}
               releasedMessageIds={releasedMessageIds}
               onToggleReleaseMessage={handleToggleReleaseMessage}
+              maskResetEpoch={maskResetEpoch}
+              onDetailRevealChange={handleDetailRevealChange}
               vault={{
                 initialized: vaultInit,
                 unlocked: Boolean(vaultKey),
@@ -1304,7 +1449,16 @@ export function App({ initialVaultState }: AppProps = {}) {
           )}
 
           {undoState && (
-            <div className="undo-bar" role="status" aria-live="polite">
+            <div
+              className="undo-bar"
+              role="status"
+              aria-live="polite"
+              style={{
+                left: '16px',
+                right: '16px',
+                bottom: 'calc(108px + env(safe-area-inset-bottom, 0px))',
+              }}
+            >
               <span>{undoState.label}</span>
               <div className="flex items-center gap-2">
                 {undoState.restore && (

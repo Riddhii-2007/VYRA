@@ -16,6 +16,9 @@ interface MaskedMessageTextProps {
   className?: string;
   lang?: string;
   remaskDelayMs?: number;
+  /** Incrementing this forces immediate re-masking (e.g. on auto-lock or Quick hide). */
+  resetEpoch?: number;
+  onRevealChange?: (hasRevealed: boolean) => void;
 }
 
 /**
@@ -28,6 +31,8 @@ export function MaskedMessageText({
   className,
   lang,
   remaskDelayMs = 10_000,
+  resetEpoch = 0,
+  onRevealChange,
 }: MaskedMessageTextProps) {
   const spans = useMemo(() => findPrivateDetails(text), [text]);
   const [revealedKeys, setRevealedKeys] = useState<Set<string>>(() => new Set());
@@ -44,8 +49,16 @@ export function MaskedMessageText({
   }, []);
 
   useEffect(() => {
+    for (const timer of timersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    timersRef.current.clear();
     setRevealedKeys(new Set());
-  }, [text]);
+  }, [text, resetEpoch]);
+
+  useEffect(() => {
+    onRevealChange?.(revealedKeys.size > 0);
+  }, [revealedKeys, onRevealChange]);
 
   function handleToggleReveal(key: string) {
     const existingTimer = timersRef.current.get(key);
