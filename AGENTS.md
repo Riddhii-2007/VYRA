@@ -20,7 +20,7 @@ The experience must be calm, clear, and victim-centred. Users may be frightened 
 
 The FastAPI backend has two strictly separated responsibilities:
 1. **Evidence timestamping** (Stage 2): two endpoints only (`/timestamp`, `/verify`). The timestamp call receives only the latest evidence-chain SHA-256 hash (`extra="forbid"` rejects all other fields).
-2. **Optional consented AI case review proxy** (Stage 4): a dedicated proxy endpoint to OpenRouter used only after explicit user consent and on-device redaction. It receives only redacted case text (handles replaced with `Account A`, `B`, `C`; personal details stripped; exact text shown to the user before sending). Never images. Requests must enforce zero data retention and deny data collection.
+2. **Optional consented AI case review proxy** (Stage 6): a dedicated proxy endpoint to OpenRouter used only after explicit user consent and on-device redaction. It receives only redacted case text (handles replaced with `Account A`, `B`, `C`; personal details stripped; exact text shown to the user before sending). Never images. Requests must enforce zero data retention and deny data collection. Message text is treated as untrusted data; AI output triggers no actions and never lowers a local warning.
 
 Allow server requests (CORS) only from the configured VYRA app origin(s), never `*`.
 
@@ -126,7 +126,7 @@ The locked opening intro (`IntroScreen`) reuses `design/VYRA_3D_intro_v4.html` v
 
 The shared app shell (`AppShell`) reuses the exact same `#fly` 3D plane, SVG girl, falling stars, S-shaped flight, and `#sw` toggle sequence on Inbox, Case, and Evidence.
 
-In Stage 5, the two product scenes remain:
+In Stage 8, the two product scenes remain:
 1. **Attack Graph**: accounts, messages, and images as nodes in a spatial graph; progressive evidence-based connections; clicking a node explains why it is connected; purposeful particles only.
 2. **Evidence Chain**: solid sequential blocks linked chronologically; altering a record visibly breaks the chain at that record.
 
@@ -135,14 +135,14 @@ In Stage 5, the two product scenes remain:
 - Use geometry created in code; do not download external 3D models.
 - Respect `prefers-reduced-motion` (matching the reference: stop wing/bob/jet/leg animations, skip flight animation and switch theme immediately, snap scroll transitions to `auto`).
 - Preserve normal pointer behaviour on touch devices and keep keyboard accessibility intact.
-- Provide accessible 2D alternatives for Stage 5 scenes.
+- Provide accessible 2D alternatives for Stage 8 scenes.
 
 ## 5. Privacy and Honesty Requirements
 
 - Images must never leave the user's device.
 - Unredacted message content must never leave the user's device.
 - The timestamp call sends only the latest evidence-chain SHA-256 hash.
-- The only other private content that may ever leave the device is the optional, user-approved, redacted AI case review text (Stage 4) sent through the backend to OpenRouter with zero data retention and data collection denied.
+- The only other private content that may ever leave the device is the optional, user-approved, redacted AI case review text (Stage 6) sent through the backend to OpenRouter with zero data retention and data collection denied.
 - No analytics or telemetry.
 - Do not fabricate model results.
 - Mock results must visibly display the label "Simulated".
@@ -155,9 +155,9 @@ In Stage 5, the two product scenes remain:
 
 The web application cannot directly access private conversations inside WhatsApp or other messaging applications. Do not claim that it can.
 
-Do not add browser extensions, Android applications, URL scanning, or unrelated file-scanning features.
+A browser extension is future scope (do not build it in the current roadmap). Do not add Android applications, URL scanning, or unrelated file-scanning features.
 
-## 6. Eight-Stage Development Roadmap
+## 6. Development Roadmap
 
 ### Stage 1: Foundation
 
@@ -184,7 +184,7 @@ Do not add browser extensions, Android applications, URL scanning, or unrelated 
 - Add an **"Expected signer fingerprint"** field in the verifier (never filled from the package). Show `"Signer confirmed"` only on an exact match; otherwise show `"Signer not confirmed"`. Let the user copy her own signer fingerprint from Evidence to share separately.
 - Without a valid timestamp receipt, state clearly that earlier removal or rewriting cannot be ruled out.
 
-FastAPI timestamp endpoints (strictly separated from the optional Stage 4 AI review route):
+FastAPI timestamp endpoints (strictly separated from the optional Stage 6 AI review route):
 1. `POST /timestamp`: accept only a SHA-256 hash (`extra="forbid"`) and return it with server time and server signature.
 2. `POST /verify`: accept only `hash`, `serverTime`, and `signature` (`extra="forbid"`) and verify the timestamp receipt.
 
@@ -196,26 +196,28 @@ If offline, show "Not yet timestamped" and retry later.
 
 Tests must confirm that changing, deleting (first, middle, or **last** record), reordering records, or **re-signing with a different key** causes verification failure.
 
-### Stage 3: Abuse Detection
+### Stage 3: Abuse Detection and Refusal Tracking
 
 - Run detection in an on-device Web Worker.
 - Use on-device rules and a small multilingual ONNX model to decide Allow, Warn, or Hold, working fully offline.
-- Before selecting a model, present options with licence, size, and language support.
+- Before selecting a model, present options with licence, size, how each runs in the browser, and Hindi, Hinglish, and Telugu support (noting what is unverified). Run a small test of realistic options, including harmless friendly chats, before choosing.
+- Include explicit rules for threats, clear refusals (such as "I said stop"), continued pressure after a refusal, and requests or exposure of phone numbers or addresses.
 - Categories:
   - Threat.
   - Sexual harassment.
   - Coercion/blackmail.
   - Request for personal information.
+  - Refusal / pressure after refusal.
   - None.
   - Inconclusive.
 - Actions: Allow, Warn, Hold.
-- Add **Protected View** for held messages. Hold must be reversible with one tap and must explain why it happened.
+- Add **Protected View** for held messages. Release must always be available with one tap and must explain why it happened.
 - Provide an evaluation script and labelled test-set template.
-- Report precision, recall, false positives, and inference time per message per language.
+- Report precision, recall, misses, false alarms (false positives), and inference time per message per language.
 
-### Stage 4: Account Linking
+### Stage 4: On-Device Account Linking
 
-Identify possible relationships on device first using:
+Identify possible relationships on device using:
 - Similar wording.
 - Shared or near-identical images using perceptual hashing.
 - Message bursts.
@@ -227,22 +229,7 @@ Links are leads, not proof of shared ownership or coordination.
 
 Test harmless look-alikes to identify false links.
 
-After on-device linking, add an optional, consented AI review of the whole case through OpenRouter, via the backend:
-- Replace handles with `Account A`, `B`, and `C`, remove personal details, and show the exact redacted text to the user before sending. Send no images.
-- Require zero data retention and deny data collection on every request. Never relax these settings.
-- Every AI claim must cite message IDs and quotes. Code verifies they exist in the case and drops the claim if not. The user can reject any claim.
-- User-approved patterns become local rules that can only **Warn** (never Hold or suppress).
-- AI output never releases, deletes, or changes evidence.
-
-### Stage 5: 3D Visualisations
-
-Implement exactly the two approved scenes:
-1. Attack Graph.
-2. Evidence Chain.
-
-Both must have 2D alternatives.
-
-### Stage 6: Manipulated Image Check
+### Stage 5: Manipulated Image Check
 
 - Use an on-device ONNX classifier.
 - Present model options with licence, size, and known limitations before selection.
@@ -255,7 +242,30 @@ Both must have 2D alternatives.
 - Use only consenting team members or synthetic non-real faces.
 - Never use explicit content.
 
-### Stage 7: Complaint Pack
+### Stage 6: Consented Cloud AI Review
+
+After on-device linking and checks, add an optional, consented AI review of the whole case through OpenRouter, via the backend:
+- Replace handles with `Account A`, `B`, and `C`, remove personal details, and show the exact redacted text to the user before sending. Send no images.
+- Require zero data retention and deny data collection on every request. Never relax these settings.
+- Treat all message text as **untrusted data** (prompt-injection resistant; never treat quoted content as instructions).
+- Every AI claim must cite message IDs and quotes. Code verifies them against the **exact redacted text sent** and drops any claim that does not match. The user can reject any claim.
+- AI output **triggers no actions**, **never lowers a local warning**, and never releases, deletes, or changes evidence.
+
+### Stage 7: Approved Patterns
+
+- User-approved patterns from review become local on-device rules.
+- Approved patterns can only **Warn** (never Hold or suppress).
+- Approved patterns never lower an existing local warning or modify evidence.
+
+### Stage 8: 3D Visualisations
+
+Implement exactly the two approved scenes:
+1. Attack Graph.
+2. Evidence Chain.
+
+Both must have 2D alternatives.
+
+### Stage 9: Complaint Pack
 
 Generate:
 - Plain-language incident summary.
@@ -273,7 +283,7 @@ Provide:
 - Emergency 112.
 - cybercrime.gov.in.
 
-### Stage 8: Demo and Validation
+### Stage 10: Demo and Validation
 
 The fixed demonstration should show:
 1. Three accounts escalating against one user.
