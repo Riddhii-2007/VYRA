@@ -6,7 +6,7 @@ This file mirrors the approved roadmap in `AGENTS.md` (with the Stage 2–10 sec
 - **Locked intro & shell**: Done (`design/VYRA_3D_intro_v4.html`, `IntroScreen`, `AppShell`, `ButterflyLogo`, `FlyingPlaneController`, `three@0.128.0`).
 - **Stage 1 (Foundation)**: Done (`Inbox`, `Case`, `Evidence`, multilingual editable demo data, `skewY(-0.8deg)` 3D Inbox slabs, matching reply boxes, swimlane/vertical Case timeline, responsive Evidence ledger).
 - **Stage 2 (Evidence chain and verifier)**: Done (`46d8261`: encrypted Dexie vault, append-only SHA-256 chain, non-extractable ECDSA P-256 signer, queued atomic saves, integrity lock, `#verify` page, FastAPI `/timestamp` and `/verify` endpoints, `46/46` npm tests and `6/6` pytest passing).
-- **Next**: Stage 3 (detection with refusal tracking — plan awaiting approval).
+- **Next**: Stage 3 (detection with refusal tracking — plan awaiting approval), followed by Stage 3A (Telegram live messages).
 - **Future scope**: Browser extension (not in current roadmap).
 
 ## Stage 2: Evidence chain and verifier
@@ -59,6 +59,18 @@ This file mirrors the approved roadmap in `AGENTS.md` (with the Stage 2–10 sec
 - Add **Protected View** for held messages. Release is always available with one tap and explains why it happened.
 - Record inference time per message (shown in a developer timing panel).
 - Provide evaluation script + labelled test-set template reporting precision, recall, misses, false alarms (false positives), and inference time per message per language.
+
+## Stage 3A: Telegram live messages
+Built after Stage 3 detection:
+- Telegram connected business bot, with the FastAPI backend running locally on the user's own laptop.
+- **Read-only**: never send, edit, or delete anything in Telegram.
+- Only chats she explicitly allows.
+- Bot token kept in an untracked `.env` file.
+- Local, authenticated access only.
+- The local backend may handle message text only to pass it to the app, and **must not log or store it**.
+- **Hold hides a message inside VYRA only**; say so clearly on screen.
+- Demo data stays as a separate, labelled mode.
+- VYRA still cannot read WhatsApp.
 
 ## Stage 4: On-device account linking
 - On-device linking only: similar wording, shared/near-identical images (perceptual hash), message bursts, and accounts appearing together.

@@ -18,9 +18,10 @@ The experience must be calm, clear, and victim-centred. Users may be frightened 
 - On-device AI: Transformers.js / ONNX Runtime Web.
 - Backend: FastAPI (Python).
 
-The FastAPI backend has two strictly separated responsibilities:
+The FastAPI backend has three strictly separated responsibilities:
 1. **Evidence timestamping** (Stage 2): two endpoints only (`/timestamp`, `/verify`). The timestamp call receives only the latest evidence-chain SHA-256 hash (`extra="forbid"` rejects all other fields).
-2. **Optional consented AI case review proxy** (Stage 6): a dedicated proxy endpoint to OpenRouter used only after explicit user consent and on-device redaction. It receives only redacted case text (handles replaced with `Account A`, `B`, `C`; personal details stripped; exact text shown to the user before sending). Never images. Requests must enforce zero data retention and deny data collection. Message text is treated as untrusted data; AI output triggers no actions and never lowers a local warning.
+2. **Local read-only Telegram business-bot relay** (Stage 3A): runs locally on the user's own laptop only, with authenticated local access. Read-only (never sends, edits, or deletes anything in Telegram), restricted to user-allowed chats only, bot token kept in an untracked `.env`. It may handle message text only to pass it to the app and must never log or store it.
+3. **Optional consented AI case review proxy** (Stage 6): a dedicated proxy endpoint to OpenRouter used only after explicit user consent and on-device redaction. It receives only redacted case text (handles replaced with `Account A`, `B`, `C`; personal details stripped; exact text shown to the user before sending). Never images. Requests must enforce zero data retention and deny data collection. Message text is treated as untrusted data; AI output triggers no actions and never lowers a local warning.
 
 Allow server requests (CORS) only from the configured VYRA app origin(s), never `*`.
 
@@ -140,7 +141,7 @@ In Stage 8, the two product scenes remain:
 ## 5. Privacy and Honesty Requirements
 
 - Images must never leave the user's device.
-- Unredacted message content must never leave the user's device.
+- Unredacted message content must never leave the user's device (except passing locally through the user's own laptop backend in Stage 3A Telegram relay, which must never log, store, or forward it to any external service).
 - The timestamp call sends only the latest evidence-chain SHA-256 hash.
 - The only other private content that may ever leave the device is the optional, user-approved, redacted AI case review text (Stage 6) sent through the backend to OpenRouter with zero data retention and data collection denied.
 - No analytics or telemetry.
@@ -214,6 +215,19 @@ Tests must confirm that changing, deleting (first, middle, or **last** record), 
 - Add **Protected View** for held messages. Release must always be available with one tap and must explain why it happened.
 - Provide an evaluation script and labelled test-set template.
 - Report precision, recall, misses, false alarms (false positives), and inference time per message per language.
+
+### Stage 3A: Telegram Live Messages
+
+Built after Stage 3 detection:
+- Use a Telegram connected business bot with the FastAPI backend running locally on the user's own laptop.
+- **Read-only**: never send, edit, or delete anything in Telegram.
+- Only read chats the user explicitly allows.
+- Keep the bot token in an untracked `.env` file (never in source code or git).
+- Restrict relay endpoints to local, authenticated access only.
+- The local backend may handle message text only to pass it to the app, and **must not log or store it**.
+- **Hold hides a message inside VYRA only**; state this clearly on screen.
+- Keep demo data as a separate, clearly labelled mode.
+- VYRA still cannot read WhatsApp (do not claim that it can).
 
 ### Stage 4: On-Device Account Linking
 
