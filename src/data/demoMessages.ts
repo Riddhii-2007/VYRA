@@ -254,4 +254,21 @@ export const DEMO_MESSAGES: Message[] = [
     triageAction: null,
     isSimulated: true,
   },
+
+  // --- Fictional private-details redaction test message (kept outside default 10 saved Case messages) ---
+  {
+    id: 'msg-016',
+    accountId: 'acc-kiran',
+    threadId: 'thr-kiran',
+    direction: 'incoming',
+    text: 'Fictional test only: Aadhaar 2345 6789 0123, PAN ABCDE1234F, Account No 123456789012, IFSC ABCD0123456.',
+    language: 'en',
+    claimedAt: '2026-12-20T09:05:00+05:30',
+    importedAt: '2026-12-20T09:16:00+05:30',
+    mediaIds: [],
+    replyToId: 'msg-013',
+    analysisStatus: 'not_analysed',
+    triageAction: null,
+    isSimulated: true,
+  },
 ];

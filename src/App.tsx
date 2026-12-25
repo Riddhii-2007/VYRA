@@ -54,8 +54,17 @@ import {
 import { CaseScreen } from './screens/CaseScreen';
 import { EvidenceScreen } from './screens/EvidenceScreen';
 import { VerifierScreen } from './screens/VerifierScreen';
+import {
+  ComplaintScreen,
+  type ComplaintDraftState,
+} from './screens/ComplaintScreen';
+import {
+  INITIAL_COMPLAINT_OPTIONS,
+  scrubDraftOnLock,
+  type ComplaintOptions,
+} from './utils/complaintPack';
 
-type AppView = 'intro' | ScreenId | 'verify';
+type AppView = 'intro' | ScreenId | 'verify' | 'complaint';
 
 interface UndoState {
   label: string;
@@ -250,11 +259,17 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
     () => resolveAutoLockMs(autoLockMs),
     [autoLockMs]
   );
-  const [view, setView] = useState<AppView>(() =>
-    typeof window !== 'undefined' && window.location.hash === '#verify'
-      ? 'verify'
-      : 'intro'
-  );
+  const [view, setView] = useState<AppView>(() => {
+    if (typeof window !== 'undefined') {
+      if (window.location.hash === '#verify') {
+        return 'verify';
+      }
+      if (window.location.hash === '#complaint') {
+        return 'complaint';
+      }
+    }
+    return 'intro';
+  });
   const [isLight, setIsLight] = useState(false);
   const [incident, setIncident] = useState<Incident>(() => DEMO_INCIDENTS[0]!);
   const [inboxViewState, setInboxViewState] = useState<InboxViewState>(
@@ -275,13 +290,25 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
   );
   const [maskResetEpoch, setMaskResetEpoch] = useState(0);
   const [quickHidden, setQuickHidden] = useState(false);
+  const [complaintOptions, setComplaintOptions] = useState<ComplaintOptions>(
+    INITIAL_COMPLAINT_OPTIONS
+  );
+  const [complaintDrafts, setComplaintDrafts] = useState<ComplaintDraftState>({
+    platformDraft: null,
+    cybercrimeDraft: null,
+  });
   const detectionClientRef = useRef<RuleDetectionClient | null>(null);
   const inboxMessagesRef = useRef<Message[]>(inboxMessages);
+  const detectionResultsRef =
+    useRef<Map<string, MessageDetectionResult>>(detectionResults);
   const releasedMessageIdsRef = useRef<Set<string>>(releasedMessageIds);
+  const complaintOptionsRef = useRef<ComplaintOptions>(complaintOptions);
   const hasRevealedDetailRef = useRef(false);
   const lastActivityAtRef = useRef(Date.now());
   inboxMessagesRef.current = inboxMessages;
+  detectionResultsRef.current = detectionResults;
   releasedMessageIdsRef.current = releasedMessageIds;
+  complaintOptionsRef.current = complaintOptions;
 
   // Encrypted local vault & Stage 2 chain state
   const hasIdb = typeof indexedDB !== 'undefined';
@@ -364,6 +391,9 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
       if (window.location.hash === '#verify') {
         planeRef.current?.cancelFlight();
         setView('verify');
+      } else if (window.location.hash === '#complaint') {
+        planeRef.current?.cancelFlight();
+        setView('complaint');
       }
     };
     window.addEventListener('hashchange', syncHash);
@@ -430,7 +460,12 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
     planeRef.current?.cancelFlight();
     if (nextView === 'verify') {
       window.location.hash = 'verify';
-    } else if (window.location.hash === '#verify') {
+    } else if (nextView === 'complaint') {
+      window.location.hash = 'complaint';
+    } else if (
+      window.location.hash === '#verify' ||
+      window.location.hash === '#complaint'
+    ) {
       history.replaceState(
         null,
         '',
@@ -948,10 +983,38 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
     }
   }
 
+  function resetComplaintPrivacyAndScrubDrafts() {
+    setComplaintOptions((prev) => ({
+      ...prev,
+      includeUnmaskedPrivateDetails: false,
+      includeHeldMessages: false,
+    }));
+    setComplaintDrafts((prev) => ({
+      platformDraft:
+        prev.platformDraft !== null
+          ? scrubDraftOnLock(
+              prev.platformDraft,
+              inboxMessagesRef.current,
+              detectionResultsRef.current
+            )
+          : null,
+      cybercrimeDraft:
+        prev.cybercrimeDraft !== null
+          ? scrubDraftOnLock(
+              prev.cybercrimeDraft,
+              inboxMessagesRef.current,
+              detectionResultsRef.current
+            )
+          : null,
+    }));
+  }
+
   function handleAutoLock() {
     const hadSensitiveState =
       Boolean(vaultKeyRef.current) ||
       releasedMessageIdsRef.current.size > 0 ||
+      complaintOptionsRef.current.includeUnmaskedPrivateDetails ||
+      complaintOptionsRef.current.includeHeldMessages ||
       hasRevealedDetailRef.current;
 
     if (!hadSensitiveState) {
@@ -966,6 +1029,7 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
     releasedMessageIdsRef.current = new Set();
     hasRevealedDetailRef.current = false;
     setMaskResetEpoch((prev) => prev + 1);
+    resetComplaintPrivacyAndScrubDrafts();
     setUndoState({
       label:
         'Locked after inactivity. Released messages and private details are hidden again.',
@@ -1054,6 +1118,7 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
     releasedMessageIdsRef.current = new Set();
     hasRevealedDetailRef.current = false;
     setMaskResetEpoch((prev) => prev + 1);
+    resetComplaintPrivacyAndScrubDrafts();
     setQuickHidden(true);
   }
 
@@ -1350,7 +1415,13 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
         />
       ) : (
         <AppShell
-          activeScreen={view === 'verify' ? 'evidence' : view}
+          activeScreen={
+            view === 'verify'
+              ? 'evidence'
+              : view === 'complaint'
+                ? 'case'
+                : view
+          }
           onSelectScreen={handleNavigate}
           onOpenIntro={() => handleNavigate('intro')}
           threadCount={threadCount}
@@ -1363,7 +1434,10 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
           <div
             style={{
               paddingBottom:
-                view === 'inbox' || view === 'case' || view === 'evidence'
+                view === 'inbox' ||
+                view === 'case' ||
+                view === 'evidence' ||
+                view === 'complaint'
                   ? 'calc(104px + env(safe-area-inset-bottom, 0px))'
                   : undefined,
             }}
@@ -1397,6 +1471,7 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
               onUpdateUserNote={handleUpdateUserNote}
               onGoToInbox={() => handleNavigate('inbox')}
               onRestoreDemoCase={handleRestoreDemoCase}
+              onOpenComplaintHelper={() => handleNavigate('complaint')}
               detectionResults={detectionResults}
               releasedMessageIds={releasedMessageIds}
               onToggleReleaseMessage={handleToggleReleaseMessage}
@@ -1448,6 +1523,20 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
             />
           )}
 
+          {view === 'complaint' && (
+            <ComplaintScreen
+              incident={incident}
+              accounts={allAccounts}
+              messages={inboxMessages}
+              detectionResults={detectionResults}
+              options={complaintOptions}
+              onOptionsChange={setComplaintOptions}
+              draftState={complaintDrafts}
+              onDraftStateChange={setComplaintDrafts}
+              onBackToCase={() => handleNavigate('case')}
+            />
+          )}
+
           {undoState && (
             <div
               className="undo-bar"
@@ -1482,7 +1571,10 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
           )}
           </div>
 
-          {(view === 'inbox' || view === 'case' || view === 'evidence') && (
+          {(view === 'inbox' ||
+            view === 'case' ||
+            view === 'evidence' ||
+            view === 'complaint') && (
             <button
               type="button"
               className="btn btn-quiet btn-sm"

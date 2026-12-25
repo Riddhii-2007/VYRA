@@ -43,6 +43,7 @@ interface CaseScreenProps {
   onUpdateUserNote: (note: string) => void;
   onGoToInbox: () => void;
   onRestoreDemoCase: () => void;
+  onOpenComplaintHelper?: () => void;
   detectionResults?: Map<string, MessageDetectionResult>;
   releasedMessageIds?: Set<string>;
   onToggleReleaseMessage?: (messageId: string) => void;
@@ -74,6 +75,7 @@ export function CaseScreen({
   onUpdateUserNote,
   onGoToInbox,
   onRestoreDemoCase,
+  onOpenComplaintHelper,
   detectionResults,
   releasedMessageIds,
   onToggleReleaseMessage,
@@ -931,6 +933,15 @@ export function CaseScreen({
                 >
                   Save note
                 </button>
+                {onOpenComplaintHelper && (
+                  <button
+                    type="button"
+                    className="btn btn-quiet btn-sm"
+                    onClick={onOpenComplaintHelper}
+                  >
+                    Open complaint helper
+                  </button>
+                )}
                 {noteChanged && (
                   <button
                     type="button"

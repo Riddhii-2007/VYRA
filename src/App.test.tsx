@@ -421,6 +421,134 @@ describe('VYRA locked intro and restyled screens', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('opens #complaint from Case, keeps handles by default, preserves edits in memory, previews masked copy, and scrubs on auto-lock / Quick hide', async () => {
+    const user = userEvent.setup();
+    let fakeNow = Date.now();
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => fakeNow);
+    localStorage.clear();
+    sessionStorage.clear();
+
+    try {
+      render(<App autoLockMs={180_000} />);
+      await enterInbox(user);
+
+      const nav = screen.getByRole('navigation', { name: 'Primary' });
+      await user.click(within(nav).getByRole('button', { name: /Case/i }));
+      await user.click(
+        screen.getByRole('button', { name: 'Open complaint helper' })
+      );
+
+      expect(
+        screen.getByRole('heading', { level: 1, name: 'Complaint helper' })
+      ).toBeInTheDocument();
+      const whatNow = screen.getByLabelText('What now?');
+      expect(whatNow).toHaveTextContent('1930');
+      expect(whatNow).toHaveTextContent('112');
+      expect(whatNow).toHaveTextContent('cybercrime.gov.in');
+      expect(screen.queryByText(/two[- ]hour|2[- ]hour/i)).not.toBeInTheDocument();
+
+      // Point 2: real handles included by default; hide toggle replaces with Account A
+      const platformBox = screen.getByLabelText('Platform complaint draft');
+      expect((platformBox as HTMLTextAreaElement).value).toContain('@rohan_v92');
+      await user.click(screen.getByLabelText(/Hide sender handles/i));
+      expect((platformBox as HTMLTextAreaElement).value).not.toContain(
+        '@rohan_v92'
+      );
+      expect((platformBox as HTMLTextAreaElement).value).toContain('Account A');
+
+      // Point 5: draft edit persists across screen navigation and is never stored unencrypted
+      await user.clear(platformBox);
+      await user.type(
+        platformBox,
+        'My edit before nav. Call 987-654-3210.'
+      );
+      await user.click(within(nav).getByRole('button', { name: /Inbox/i }));
+      await user.click(within(nav).getByRole('button', { name: /Case/i }));
+      await user.click(
+        screen.getByRole('button', { name: 'Open complaint helper' })
+      );
+      expect(
+        (screen.getByLabelText('Platform complaint draft') as HTMLTextAreaElement)
+          .value
+      ).toBe('My edit before nav. Call 987-654-3210.');
+      expect(localStorage.length).toBe(0);
+      expect(sessionStorage.length).toBe(0);
+
+      // Point 6: copying warns and previews masked text before user pastes elsewhere
+      await user.click(
+        screen.getByRole('button', { name: 'Copy platform draft' })
+      );
+      const preview = screen.getByRole('region', {
+        name: 'Masked copy preview',
+      });
+      expect(
+        within(preview).getByLabelText('Masked copy text')
+      ).toHaveValue('My edit before nav. Call [phone hidden].');
+      await user.click(within(preview).getByRole('button', { name: 'Cancel' }));
+
+      // Point 4: turn on both include options, include held text, edit, then auto-lock
+      await user.click(
+        screen.getByLabelText(/Include unmasked private details/i)
+      );
+      await user.click(
+        screen.getByLabelText(/Include held message text from Protected View/i)
+      );
+      const confirmGroup = screen.getByRole('group', {
+        name: 'Confirm including held messages',
+      });
+      await user.click(
+        within(confirmGroup).getByRole('button', { name: 'Show message' })
+      );
+      const updatedBox = screen.getByLabelText('Platform complaint draft');
+      expect((updatedBox as HTMLTextAreaElement).value).toContain(
+        'We know where your morning bus stops.'
+      );
+      await user.type(updatedBox, '\nKeep this note. Phone 987-654-3210.');
+
+      // Trigger auto-lock via visibilitychange
+      fakeNow += 240_000;
+      document.dispatchEvent(new Event('visibilitychange'));
+
+      await screen.findByRole('status');
+      expect(
+        screen.getByLabelText(/Include unmasked private details/i)
+      ).not.toBeChecked();
+      expect(
+        screen.getByLabelText(/Include held message text from Protected View/i)
+      ).not.toBeChecked();
+
+      const scrubbedVal = (
+        screen.getByLabelText('Platform complaint draft') as HTMLTextAreaElement
+      ).value;
+      expect(scrubbedVal).toContain('Keep this note.');
+      expect(scrubbedVal).not.toContain(
+        'We know where your morning bus stops.'
+      );
+      expect(scrubbedVal).not.toContain('987-654-3210');
+      expect(scrubbedVal).toContain('[phone hidden]');
+
+      // Also verify Quick hide turns both options off and scrubs drafts
+      await user.click(
+        screen.getByLabelText(/Include unmasked private details/i)
+      );
+      await user.type(
+        screen.getByLabelText('Platform complaint draft'),
+        '\nQuick hide phone 987-654-3210.'
+      );
+      await user.click(screen.getByRole('button', { name: 'Quick hide' }));
+      await user.click(screen.getByRole('button', { name: 'Return' }));
+      expect(
+        screen.getByLabelText(/Include unmasked private details/i)
+      ).not.toBeChecked();
+      expect(
+        (screen.getByLabelText('Platform complaint draft') as HTMLTextAreaElement)
+          .value
+      ).not.toContain('987-654-3210');
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
   it('blocks case changes while checking vault status or while an existing vault is locked', async () => {
     const user = userEvent.setup();
 
