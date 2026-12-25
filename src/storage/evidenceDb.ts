@@ -178,6 +178,73 @@ export async function ensureDeviceSigningKey(): Promise<DeviceSigningKeyPair> {
 }
 
 /**
+ * Commits encrypted case state, new append-only chain rows, and the updated
+ * signed summary in ONE atomic IndexedDB transaction (all succeed or all roll back).
+ * Encryption and signing finish before opening the transaction so IndexedDB
+ * never auto-commits across unrelated async awaits.
+ */
+export async function commitCaseWriteTransaction(
+  key: CryptoKey,
+  signingKeyPair: DeviceSigningKeyPair,
+  nextCaseState: PersistedCaseState,
+  newEntries: SealedEvidenceEntry[],
+  totalRecordCount: number,
+  latestHash: string | null
+): Promise<StoredSignedSummary | null> {
+  const caseBlob = await encryptJson(key, nextCaseState);
+  const caseStateRow: EncryptedCaseStateRow = {
+    id: 'current',
+    iv: caseBlob.iv,
+    ciphertext: caseBlob.ciphertext,
+  };
+
+  const entryRows: EncryptedEntryRow[] = [];
+  for (const entry of newEntries) {
+    const blob = await encryptJson(key, entry);
+    entryRows.push({
+      id: entry.id,
+      sequenceIndex: entry.sequenceIndex,
+      iv: blob.iv,
+      ciphertext: blob.ciphertext,
+    });
+  }
+
+  let summary: StoredSignedSummary | null = null;
+  if (newEntries.length > 0 && latestHash) {
+    const signature = await signChainSummary(
+      signingKeyPair.privateKey,
+      totalRecordCount,
+      latestHash
+    );
+    summary = {
+      id: 'latest',
+      recordCount: totalRecordCount,
+      latestHash,
+      signature,
+      fingerprint: signingKeyPair.fingerprint,
+      signedAt: new Date().toISOString(),
+    };
+  }
+
+  const db = getDb();
+  await db.transaction(
+    'rw',
+    [db.caseState, db.entries, db.signedSummary],
+    async () => {
+      await db.caseState.put(caseStateRow);
+      if (entryRows.length > 0) {
+        await db.entries.bulkAdd(entryRows);
+      }
+      if (summary) {
+        await db.signedSummary.put(summary);
+      }
+    }
+  );
+
+  return summary;
+}
+
+/**
  * Append-only insert: encrypts ONLY the new rows, signs the resulting chain
  * summary, and commits both rows and signed summary in ONE IndexedDB transaction.
  * Never clears or rewrites prior chain rows.

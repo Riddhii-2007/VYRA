@@ -16,6 +16,7 @@ import type { ScreenLoadState } from './InboxScreen';
 export interface EvidenceVaultProps {
   initialized: boolean;
   unlocked: boolean;
+  integrityFailed?: boolean;
   busy: boolean;
   statusMessage: string | null;
   errorMessage: string | null;
@@ -299,7 +300,7 @@ export function EvidenceScreen({
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  disabled={vault.busy}
+                  disabled={vault.busy || Boolean(vault.integrityFailed)}
                   onClick={() => void vault.onSealChain()}
                 >
                   Seal chain
@@ -307,7 +308,9 @@ export function EvidenceScreen({
                 <button
                   type="button"
                   className="btn btn-sm"
-                  disabled={vault.busy || !latestEntry}
+                  disabled={
+                    vault.busy || Boolean(vault.integrityFailed) || !latestEntry
+                  }
                   onClick={() => void vault.onRetryTimestamp()}
                 >
                   Retry timestamp
@@ -315,17 +318,26 @@ export function EvidenceScreen({
                 <button
                   type="button"
                   className="btn btn-sm"
-                  disabled={vault.busy || !latestEntry}
+                  disabled={
+                    vault.busy || Boolean(vault.integrityFailed) || !latestEntry
+                  }
                   onClick={() => setShowExportBox((prev) => !prev)}
                 >
                   Export encrypted pack
                 </button>
-                <label className="btn btn-quiet btn-sm" style={{ cursor: 'pointer' }}>
+                <label
+                  className="btn btn-quiet btn-sm"
+                  style={{
+                    cursor: vault.integrityFailed ? 'not-allowed' : 'pointer',
+                    opacity: vault.integrityFailed ? 0.5 : 1,
+                  }}
+                >
                   Attach media file
                   <input
                     type="file"
                     accept="image/*"
                     className="sr-only"
+                    disabled={vault.busy || Boolean(vault.integrityFailed)}
                     onChange={(e) => void handleMediaChange(e)}
                   />
                 </label>
@@ -336,6 +348,15 @@ export function EvidenceScreen({
                 >
                   Download test image
                 </a>
+                {vault.integrityFailed && !confirmReset && (
+                  <button
+                    type="button"
+                    className="btn btn-text btn-sm"
+                    onClick={() => setConfirmReset(true)}
+                  >
+                    Reset local vault
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn btn-text btn-sm"
@@ -344,6 +365,37 @@ export function EvidenceScreen({
                   Lock vault
                 </button>
               </div>
+
+              {confirmReset && vault.integrityFailed && (
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  <span
+                    style={{
+                      color: 'var(--color-danger)',
+                      fontSize: 'var(--text-sm)',
+                    }}
+                  >
+                    Resetting permanently erases encrypted vault records on this
+                    device.
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setConfirmReset(false);
+                      void vault.onResetVault();
+                    }}
+                  >
+                    Confirm reset
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-text btn-sm"
+                    onClick={() => setConfirmReset(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
 
               {showExportBox && (
                 <div className="mt-4 flex flex-wrap items-end gap-3">
@@ -364,7 +416,11 @@ export function EvidenceScreen({
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
-                    disabled={exportPassphrase.length < 12 || vault.busy}
+                    disabled={
+                      exportPassphrase.length < 12 ||
+                      vault.busy ||
+                      Boolean(vault.integrityFailed)
+                    }
                     onClick={() => void handleExportSubmit()}
                   >
                     Download encrypted pack
