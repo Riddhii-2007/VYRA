@@ -188,9 +188,22 @@ describe('VYRA locked intro and restyled screens', () => {
     // Desktop table button and mobile list button both open the drawer cleanly
     const evButtons = screen.getAllByRole('button', { name: /ev-msg-001/i });
     await user.click(evButtons[0]!);
-    expect(screen.getByText('Record ev-msg-001')).toBeInTheDocument();
-    expect(screen.getByText('Not hashed yet')).toBeInTheDocument();
-    expect(screen.getByText('Not linked yet')).toBeInTheDocument();
+    const drawer = screen.getByLabelText('Details for ev-msg-001');
+    expect(within(drawer).getByText('Record ev-msg-001')).toBeInTheDocument();
+    expect(within(drawer).getByText('Not hashed yet')).toBeInTheDocument();
+    expect(within(drawer).getByText('Not linked yet')).toBeInTheDocument();
+
+    // Option B: open separate verifier page from inside Evidence (no server public key field)
+    await user.click(screen.getByRole('button', { name: 'Open verifier' }));
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Verify evidence pack' })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByLabelText(/Expected signer fingerprint/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText(/Server public key/i)
+    ).not.toBeInTheDocument();
   });
 
   it('renders loading and error states distinctly on each screen', async () => {

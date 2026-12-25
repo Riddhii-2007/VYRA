@@ -1,0 +1,245 @@
+import Dexie, { type Table } from 'dexie';
+import type { SealedEvidenceEntry } from '../crypto/chain';
+import {
+  PBKDF2_ITERATIONS,
+  createSaltBase64,
+  decryptJson,
+  deriveAesKey,
+  encryptJson,
+  type EncryptedBlob,
+} from '../crypto/vault';
+import {
+  generateDeviceSigningKeyPair,
+  type DeviceSigningKeyPair,
+} from '../crypto/signing';
+import type { TimestampReceipt } from '../services/timestampClient';
+
+export interface VaultMetaRow {
+  id: 'primary';
+  salt: string;
+  iterations: number;
+  check: EncryptedBlob;
+  createdAt: string;
+}
+
+export interface SigningKeyRow {
+  id: 'device';
+  privateKey: CryptoKey;
+  publicKeyJwk: JsonWebKey;
+  fingerprint: string;
+  createdAt: string;
+}
+
+export interface EncryptedEntryRow {
+  id: string;
+  sequenceIndex: number;
+  iv: string;
+  ciphertext: string;
+}
+
+export interface EncryptedCaseStateRow {
+  id: 'current';
+  iv: string;
+  ciphertext: string;
+}
+
+export interface StoredReceiptRow {
+  id: 'latest';
+  chainHash: string;
+  recordCount: number;
+  status: 'timestamped' | 'not_timestamped';
+  receipt: TimestampReceipt | null;
+  lastAttemptAt: string;
+}
+
+export interface PersistedCaseState {
+  messageIds: string[];
+  userNote: string;
+  updatedAt: string;
+  attachedMediaHashes: Record<
+    string,
+    { fileName: string; sizeBytes: number; sha256: string; attachedAt: string }
+  >;
+}
+
+const CHECK_TOKEN = 'vyra-vault-ok-v1';
+
+class VyraEvidenceDb extends Dexie {
+  vaultMeta!: Table<VaultMetaRow, 'primary'>;
+  signingKeys!: Table<SigningKeyRow, 'device'>;
+  entries!: Table<EncryptedEntryRow, string>;
+  caseState!: Table<EncryptedCaseStateRow, 'current'>;
+  receipts!: Table<StoredReceiptRow, 'latest'>;
+
+  constructor() {
+    super('vyra_evidence_vault');
+    this.version(1).stores({
+      vaultMeta: 'id',
+      signingKeys: 'id',
+      entries: 'id, sequenceIndex',
+      caseState: 'id',
+      receipts: 'id',
+    });
+  }
+}
+
+let dbInstance: VyraEvidenceDb | null = null;
+
+function getDb(): VyraEvidenceDb {
+  if (!dbInstance) {
+    dbInstance = new VyraEvidenceDb();
+  }
+  return dbInstance;
+}
+
+export async function isVaultInitialized(): Promise<boolean> {
+  const row = await getDb().vaultMeta.get('primary');
+  return Boolean(row);
+}
+
+export async function initializeVault(
+  passphrase: string
+): Promise<{ key: CryptoKey; signingKeyPair: DeviceSigningKeyPair }> {
+  const db = getDb();
+  const salt = createSaltBase64();
+  const key = await deriveAesKey(passphrase, salt, PBKDF2_ITERATIONS);
+  const check = await encryptJson(key, { token: CHECK_TOKEN });
+
+  await db.vaultMeta.put({
+    id: 'primary',
+    salt,
+    iterations: PBKDF2_ITERATIONS,
+    check,
+    createdAt: new Date().toISOString(),
+  });
+
+  const signingKeyPair = await ensureDeviceSigningKey();
+  return { key, signingKeyPair };
+}
+
+export async function unlockVault(
+  passphrase: string
+): Promise<{ key: CryptoKey; signingKeyPair: DeviceSigningKeyPair }> {
+  const db = getDb();
+  const meta = await db.vaultMeta.get('primary');
+  if (!meta) {
+    throw new Error('No local vault exists yet. Set a passphrase first.');
+  }
+  const key = await deriveAesKey(passphrase, meta.salt, meta.iterations);
+  const check = await decryptJson<{ token: string }>(key, meta.check);
+  if (check.token !== CHECK_TOKEN) {
+    throw new Error('Incorrect passphrase.');
+  }
+  const signingKeyPair = await ensureDeviceSigningKey();
+  return { key, signingKeyPair };
+}
+
+export async function ensureDeviceSigningKey(): Promise<DeviceSigningKeyPair> {
+  const db = getDb();
+  const existing = await db.signingKeys.get('device');
+  if (existing) {
+    return {
+      privateKey: existing.privateKey,
+      publicKeyJwk: existing.publicKeyJwk,
+      fingerprint: existing.fingerprint,
+    };
+  }
+  const created = await generateDeviceSigningKeyPair();
+  await db.signingKeys.put({
+    id: 'device',
+    privateKey: created.privateKey,
+    publicKeyJwk: created.publicKeyJwk,
+    fingerprint: created.fingerprint,
+    createdAt: new Date().toISOString(),
+  });
+  return created;
+}
+
+export async function saveEncryptedChainEntries(
+  key: CryptoKey,
+  entries: SealedEvidenceEntry[]
+): Promise<void> {
+  const db = getDb();
+  const rows: EncryptedEntryRow[] = [];
+  for (const entry of entries) {
+    const blob = await encryptJson(key, entry);
+    rows.push({
+      id: entry.id,
+      sequenceIndex: entry.sequenceIndex,
+      iv: blob.iv,
+      ciphertext: blob.ciphertext,
+    });
+  }
+  await db.transaction('rw', db.entries, async () => {
+    await db.entries.clear();
+    if (rows.length > 0) {
+      await db.entries.bulkPut(rows);
+    }
+  });
+}
+
+export async function loadEncryptedChainEntries(
+  key: CryptoKey
+): Promise<SealedEvidenceEntry[]> {
+  const db = getDb();
+  const rows = await db.entries.orderBy('sequenceIndex').toArray();
+  const entries: SealedEvidenceEntry[] = [];
+  for (const row of rows) {
+    const entry = await decryptJson<SealedEvidenceEntry>(key, {
+      iv: row.iv,
+      ciphertext: row.ciphertext,
+    });
+    entries.push(entry);
+  }
+  return entries;
+}
+
+export async function saveEncryptedCaseState(
+  key: CryptoKey,
+  state: PersistedCaseState
+): Promise<void> {
+  const blob = await encryptJson(key, state);
+  await getDb().caseState.put({
+    id: 'current',
+    iv: blob.iv,
+    ciphertext: blob.ciphertext,
+  });
+}
+
+export async function loadEncryptedCaseState(
+  key: CryptoKey
+): Promise<PersistedCaseState | null> {
+  const row = await getDb().caseState.get('current');
+  if (!row) {
+    return null;
+  }
+  return decryptJson<PersistedCaseState>(key, {
+    iv: row.iv,
+    ciphertext: row.ciphertext,
+  });
+}
+
+export async function saveLatestReceipt(row: StoredReceiptRow): Promise<void> {
+  await getDb().receipts.put(row);
+}
+
+export async function loadLatestReceipt(): Promise<StoredReceiptRow | null> {
+  return (await getDb().receipts.get('latest')) ?? null;
+}
+
+export async function resetLocalVault(): Promise<void> {
+  const db = getDb();
+  await db.transaction(
+    'rw',
+    [db.vaultMeta, db.signingKeys, db.entries, db.caseState, db.receipts],
+    async () => {
+      await Promise.all([
+        db.vaultMeta.clear(),
+        db.signingKeys.clear(),
+        db.entries.clear(),
+        db.caseState.clear(),
+        db.receipts.clear(),
+      ]);
+    }
+  );
+}
