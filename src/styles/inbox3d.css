@@ -84,15 +84,7 @@
 }
 
 .inbox3d-message-outgoing {
-  margin-left: 28px;
-  border-left: 3px solid var(--muted);
-  background: var(--surface);
-  box-shadow:
-    1px 1px 0 var(--line),
-    2px 2px 0 var(--line),
-    3px 3px 0 var(--line),
-    8px 10px 18px rgba(0, 0, 0, 0.32);
-  transform: skewY(-0.8deg);
+  margin-left: 0;
 }
 
 .light .inbox3d-message {
@@ -108,15 +100,6 @@
     4px 4px 0 var(--line),
     5px 5px 0 var(--line),
     12px 14px 22px rgba(8, 37, 38, 0.16);
-}
-
-.light .inbox3d-message-outgoing {
-  background: var(--surface);
-  box-shadow:
-    1px 1px 0 var(--line),
-    2px 2px 0 var(--line),
-    3px 3px 0 var(--line),
-    8px 10px 16px rgba(8, 37, 38, 0.14);
 }
 
 @keyframes inbox3d-rise {
@@ -137,10 +120,6 @@
   .inbox3d-message,
   .inbox3d-message-outgoing {
     transform: none;
-  }
-
-  .inbox3d-message-outgoing {
-    margin-left: 14px;
   }
 
   .inbox3d-reader-shell {
