@@ -1,5 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppShell } from './components/AppShell';
+import {
+  FlyingPlaneController,
+  type FlyingPlaneHandle,
+} from './components/FlyingPlaneController';
 import {
   DEMO_ACCOUNTS,
   DEMO_INCIDENTS,
@@ -7,6 +11,7 @@ import {
   DEMO_MESSAGES,
 } from './data/demoData';
 import type { EvidenceRecord, Incident, ScreenId } from './types/domain';
+import { IntroScreen } from './screens/IntroScreen';
 import {
   INITIAL_INBOX_VIEW_STATE,
   InboxScreen,
@@ -14,6 +19,8 @@ import {
 } from './screens/InboxScreen';
 import { CaseScreen } from './screens/CaseScreen';
 import { EvidenceScreen } from './screens/EvidenceScreen';
+
+type AppView = 'intro' | ScreenId;
 
 interface UndoState {
   label: string;
@@ -75,12 +82,23 @@ function buildEvidenceRecordsFromIncident(incident: Incident): EvidenceRecord[] 
 }
 
 export function App() {
-  const [activeScreen, setActiveScreen] = useState<ScreenId>('inbox');
+  const [view, setView] = useState<AppView>('intro');
+  const [isLight, setIsLight] = useState(false);
   const [incident, setIncident] = useState<Incident>(() => DEMO_INCIDENTS[0]!);
   const [inboxViewState, setInboxViewState] = useState<InboxViewState>(
     INITIAL_INBOX_VIEW_STATE
   );
   const [undoState, setUndoState] = useState<UndoState | null>(null);
+
+  const switchRef = useRef<HTMLButtonElement | null>(null);
+  const planeRef = useRef<FlyingPlaneHandle | null>(null);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('light', isLight);
+    return () => {
+      document.documentElement.classList.remove('light');
+    };
+  }, [isLight]);
 
   const threadCount = useMemo(
     () => new Set(DEMO_MESSAGES.map((m) => m.threadId)).size,
@@ -91,6 +109,21 @@ export function App() {
     () => buildEvidenceRecordsFromIncident(incident),
     [incident]
   );
+
+  function handleNavigate(nextView: AppView) {
+    // Cancel any in-progress plane flight cleanly so theme and toggle stay in agreement
+    planeRef.current?.cancelFlight();
+    setView(nextView);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+
+  function handleToggleTheme() {
+    setIsLight((prev) => !prev);
+  }
+
+  function handleSwitchClick() {
+    planeRef.current?.triggerFlight();
+  }
 
   function deriveMediaIds(messageIds: string[]): string[] {
     const mediaIds = new Set<string>();
@@ -170,68 +203,91 @@ export function App() {
   }
 
   return (
-    <AppShell
-      activeScreen={activeScreen}
-      onSelectScreen={setActiveScreen}
-      threadCount={threadCount}
-      caseMessageCount={incident.messageIds.length}
-      evidenceCount={evidenceRecords.length}
-    >
-      {activeScreen === 'inbox' && (
-        <InboxScreen
-          accounts={DEMO_ACCOUNTS}
-          messages={DEMO_MESSAGES}
-          media={DEMO_MEDIA}
-          savedMessageIds={incident.messageIds}
-          viewState={inboxViewState}
-          onViewStateChange={setInboxViewState}
-          onToggleSaveMessage={handleToggleSaveMessage}
+    <>
+      {view === 'intro' ? (
+        <IntroScreen
+          isLight={isLight}
+          switchRef={switchRef}
+          onToggleClick={handleSwitchClick}
+          onSkipToInbox={() => handleNavigate('inbox')}
         />
+      ) : (
+        <AppShell
+          activeScreen={view}
+          onSelectScreen={handleNavigate}
+          onOpenIntro={() => handleNavigate('intro')}
+          threadCount={threadCount}
+          caseMessageCount={incident.messageIds.length}
+          evidenceCount={evidenceRecords.length}
+          isLight={isLight}
+          switchRef={switchRef}
+          onToggleClick={handleSwitchClick}
+        >
+          {view === 'inbox' && (
+            <InboxScreen
+              accounts={DEMO_ACCOUNTS}
+              messages={DEMO_MESSAGES}
+              media={DEMO_MEDIA}
+              savedMessageIds={incident.messageIds}
+              viewState={inboxViewState}
+              onViewStateChange={setInboxViewState}
+              onToggleSaveMessage={handleToggleSaveMessage}
+            />
+          )}
+
+          {view === 'case' && (
+            <CaseScreen
+              incident={incident}
+              accounts={DEMO_ACCOUNTS}
+              messages={DEMO_MESSAGES}
+              media={DEMO_MEDIA}
+              onRemoveMessage={handleToggleSaveMessage}
+              onUpdateUserNote={handleUpdateUserNote}
+              onGoToInbox={() => handleNavigate('inbox')}
+              onRestoreDemoCase={handleRestoreDemoCase}
+            />
+          )}
+
+          {view === 'evidence' && (
+            <EvidenceScreen
+              records={evidenceRecords}
+              accounts={DEMO_ACCOUNTS}
+              messages={DEMO_MESSAGES}
+              media={DEMO_MEDIA}
+            />
+          )}
+
+          {undoState && (
+            <div className="undo-bar" role="status" aria-live="polite">
+              <span>{undoState.label}</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={undoState.restore}
+                >
+                  Undo
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-sm"
+                  onClick={() => setUndoState(null)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+        </AppShell>
       )}
 
-      {activeScreen === 'case' && (
-        <CaseScreen
-          incident={incident}
-          accounts={DEMO_ACCOUNTS}
-          messages={DEMO_MESSAGES}
-          media={DEMO_MEDIA}
-          onRemoveMessage={handleToggleSaveMessage}
-          onUpdateUserNote={handleUpdateUserNote}
-          onGoToInbox={() => setActiveScreen('inbox')}
-          onRestoreDemoCase={handleRestoreDemoCase}
-        />
-      )}
-
-      {activeScreen === 'evidence' && (
-        <EvidenceScreen
-          records={evidenceRecords}
-          accounts={DEMO_ACCOUNTS}
-          messages={DEMO_MESSAGES}
-          media={DEMO_MEDIA}
-        />
-      )}
-
-      {undoState && (
-        <div className="undo-bar" role="status" aria-live="polite">
-          <span>{undoState.label}</span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={undoState.restore}
-            >
-              Undo
-            </button>
-            <button
-              type="button"
-              className="btn btn-quiet btn-sm"
-              onClick={() => setUndoState(null)}
-            >
-              Dismiss
-            </button>
-          </div>
-        </div>
-      )}
-    </AppShell>
+      <FlyingPlaneController
+        ref={planeRef}
+        isLight={isLight}
+        onToggleTheme={handleToggleTheme}
+        switchRef={switchRef}
+        mode={view === 'intro' ? 'intro' : 'app'}
+      />
+    </>
   );
 }

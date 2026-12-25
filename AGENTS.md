@@ -11,7 +11,7 @@ The experience must be calm, clear, and victim-centred. Users may be frightened 
 ## 2. Technology Stack
 
 - Frontend: React, Vite, TypeScript (strict mode), Tailwind CSS.
-- 3D: Three.js using `@react-three/fiber` and `@react-three/drei`.
+- 3D: Three.js (`three@0.128.0` pinned to match the locked reference intro; do not upgrade without written approval).
 - Local storage: Dexie with IndexedDB.
 - Cryptography: Web Crypto API.
 - Background processing: Web Workers.
@@ -24,151 +24,116 @@ It receives only the latest evidence-chain SHA-256 hash. It must never receive m
 
 The application must continue working offline.
 
-## 3. Visual Identity and Design Direction
+## 3. Locked Visual Identity and UI Lock
 
-The approved visual identity is **Archival Slate and Tarnished Brass** (one dark theme).
+> **STRICT RULE: THE APPROVED UI IS LOCKED.**
+>
+> The locked reference is `design/VYRA_3D_intro_v4.html`. Read the entire file before making any visual change.
+>
+> - DO NOT edit, move, rename, reformat, or delete `design/VYRA_3D_intro_v4.html`.
+> - DO NOT redesign, "improve", simplify, or replace any part of its look or behaviour.
+> - DO NOT change its colours, fonts, layout, spacing, wording, shapes, tabs, message box, cubes, 3D plane, girl, stars, S-shaped flight, theme toggle, or animation timing.
+> - Reuse its actual code. Do not rebuild it from a description or screenshot.
+> - Inbox, Case, and Evidence may be restyled once to match the locked reference, then they are locked too.
+> - This lock applies to every stage and all future changes until the user states in writing that a named part may change.
+> - If a feature cannot be added without changing the locked design, STOP, explain why, and ask. Do not decide yourself.
+>
+> Only permitted differences in the app's copy of the intro:
+> 1. Load Three.js (`three@0.128.0`) and fonts (`@fontsource`) from npm packages instead of CDN links.
+> 2. Read messages from the project's demo data file.
+> 3. Add a "Skip to inbox" button inside the nav bar using the exact same raised 3D tab button style.
 
-### Approved colour palette
+Where any earlier rule conflicts with `design/VYRA_3D_intro_v4.html`, the reference wins.
 
-Define all colours as CSS variables. Never hardcode HEX values in components.
+### Locked colour palette (from `design/VYRA_3D_intro_v4.html`)
 
-- Background: `#121619`
-- Surface: `#1B2226`
-- Elevated surface: `#242D33`
-- Primary text: `#F2EFE9`
-- Secondary text: `#A7B0B5`
-- Accent: `#C9A25B`
-- Text on accent: `#121619`
-- Hairline border (decorative dividers only): `#3D4952`
-- Control border (inputs, selects, secondary buttons; meets 3:1 UI contrast): `#60717D`
-- Success: `#7FBE9F`
-- Danger: `#E87B6C`
+Define all colours as CSS variables. Never hardcode HEX values outside theme definitions or copied reference SVG/Three.js literals.
 
-The visual direction must feel intentionally art-directed, calm, distinctive, sophisticated, and human-designed.
+Dark mode (default):
+- Background (`--bg`): `#020A0A`
+- Surface (`--surface`): `#071717`
+- Primary text (`--text`): `#F0FFFF`
+- Muted text (`--muted`): `#9CC4C4`
+- Accent (`--cyan`): `#00FFFF`
+- Line / divider / 3D edge (`--line`): `#1C3A3A`
+- Switch track (`#sw`): `#39494B`
+
+Light mode (`.light`, toggled via `#sw` and `#fly`):
+- Background (`--bg`): `#BFD3D3`
+- Surface (`--surface`): `#AFC7C7`
+- Primary text (`--text`): `#082526`
+- Muted text (`--muted`): `#244647`
+- Accent (`--cyan`): `#00575E`
+- Line / divider / 3D edge (`--line`): `#8FAFAF`
+- Switch track (`#sw`): `#00707A`
+
+Simulated message-label colours (intro preview only, labelled `"Concept preview. Message labels are simulated, not analysed."`):
+- Threat or blackmail: `#FF8272`
+- Asks for personal details: `#FFC857`
+- No concern found: `#5CE08A`
+- Your reply: `#F0FFFF`
 
 ### Visual rules
 
-- Use this one approved dark theme initially.
-- Do not introduce a separate AI mode.
-- Do not add a light theme unless explicitly requested.
-- Use the accent colour `#C9A25B` purposefully (primary actions, active tab underline, focused links, key verified connections), not everywhere.
-- Danger colour `#E87B6C` must represent actual threats, broken chain records, or critical errors only.
+- Keep both dark (default) and light (`.light`) themes synced through the shared `#sw` switch and `#fly` plane sequence.
+- Preserve the butterfly-person `VYRA` SVG logo (wing flap respecting `prefers-reduced-motion`).
+- Preserve the raised 3D tilted nav tabs (`perspective(500px)`, active cyan fill and glow).
+- Preserve the tilted 3D message caption box (`#cap`), tilted 3D list items (`#list li`), scroll progress bar (`#bar`), and tracking ring (`#ring`).
+- Give app screens (Inbox, Case, Evidence) enough bottom padding so the parked `#fly` 3D plane never covers text or buttons.
+- Cancel any in-progress flight cleanly when Skip or a nav tab is pressed, keeping `light` state and `#sw` `aria-checked` in agreement.
 - Never communicate risk or verification status using colour alone.
-- Maintain WCAG AA accessibility (and 3:1 non-text contrast for interactive control boundaries).
-- Use clear, readable typography.
-- Keep layouts responsive, including 360px mobile screens.
+- Keep layouts responsive down to 360px mobile screens.
 - Use sentence case.
-- Keep content lines comfortably readable, ideally under 75 characters.
 
-### Typography
+### Typography (matching the reference)
 
-Use:
-- Newsreader for major page titles (`h1`) and spacious top-level section headings (`h2`) only, weights 500 and 600. Do not use weight 700 in dark mode.
-- Atkinson Hyperlegible for all body text, buttons, forms, navigation, compact headings (`h3` and below), and quoted evidence messages, weights 400 and 700. Never render quoted evidence messages in Newsreader.
-- Noto Sans Devanagari for Hindi.
-- Noto Sans Telugu for Telugu.
+Use self-hosted `@fontsource` packages (never CDN links):
+- Newsreader 500 for the `VYRA` wordmark (`25px`, `letter-spacing: 0.14em`), major page titles (`h1`, `39px/1.1` desktop, `25px` at `<= 700px`), and spacious top-level `h2`s.
+- Atkinson Hyperlegible 400 and 700 for body text (`16px/1.6`), buttons (`700 14px`), forms, compact headings (`h3` and below), and quoted evidence messages.
+- Noto Sans Telugu for Telugu script.
+- Noto Sans Devanagari for Hindi script.
 
 Mixed-script rule: if a dynamic heading or Case title contains Devanagari or Telugu characters, render that heading in Atkinson Hyperlegible with the matching Noto Sans font so stroke weights stay balanced.
 
-Self-host fonts using `@fontsource`.
+### Patterns superseded vs still avoided
 
-Do not use Inter, Roboto, Poppins, or monospace fonts for ordinary interface labels.
+Superseded because the locked reference explicitly uses them:
+- Light mode toggle (`.light` via `#sw` and `#fly`).
+- Cyan glow on active 3D nav button (`0 0 16px var(--cyan)`), layered gradient on `#cap`, and 3D tilt/hover on nav tabs.
+- Butterfly-person logo mark, flying 3D plane with SVG girl, falling stars, S-shaped flight, and cursor ring (`#ring`).
 
-Typography scale:
-- 14px
-- 16px
-- 20px
-- 25px
-- 31px
-- 39px
-
-Recommended sizing:
-- Major page titles (`h1`): Newsreader 500 or 600, 31px (39px on spacious Case headers, 25px on 360px screens).
-- Spacious top-level section headings (`h2`): Newsreader 500, 25px.
-- Compact headings (`h3` and below): Atkinson Hyperlegible 700, 20px or 16px.
-- Body text: Atkinson Hyperlegible 400, 16px with 1.6 line height (1.7 for Devanagari and Telugu).
-- Buttons, nav tabs, and table headers: Atkinson Hyperlegible 700, 14px or 16px.
-- Secondary metadata, counts, and timestamps: Atkinson Hyperlegible 400, 14px with tabular numerals.
-
-### Avoid these design patterns
-
-- Purple-blue gradients.
-- Glassmorphism.
-- Glowing blobs.
-- Decorative particle backgrounds.
-- Generic AI dashboards.
-- Repeated identical rounded-card layouts.
+Still avoided in new app features outside the locked reference:
+- Generic AI dashboards, purple-blue gradients, glassmorphism, glowing blobs.
 - Emoji icons, sparkles, robot or brain imagery.
-- All-caps labels above headings.
-- Highlighting a single word in a headline.
-- Fade-and-slide animation on every section.
-- Hover-lift effects on every card.
+- All-caps labels above headings, highlighting a single word in a headline.
 - Marketing language such as seamless, empower, revolutionise, and unleash.
-- Lorem ipsum.
-- Invented statistics, testimonials, or accuracy claims.
+- Lorem ipsum, invented statistics, testimonials, or accuracy claims.
 
 ### Layout principles
 
-- Left-aligned layouts.
-- Strong visual hierarchy.
-- Different content density for different tasks.
-- Inbox should be compact.
-- Case view should have more room for analysis and evidence.
-- Every screen must have its own visual identity while remaining consistent with the overall design system.
-- Use realistic, uneven fictional demo data with typos, mixed languages, and irregular timestamps.
+- Open directly into the locked opening intro (`IntroScreen`), with `"Skip to inbox"` in the exact same tab style.
+- Inbox should remain compact (desktop two-column split, mobile single-column list/reader with `"Back to threads"`).
+- Case view should remain spacious (swimlane timeline on desktop, vertical chronological timeline on mobile, large selected-message reader).
+- Evidence view should keep claimed and imported timestamps clearly separate with no horizontal scroll required on 360px phones.
 - Provide distinct empty, loading, error, and undo states.
-- Use a consistent spacing scale.
-- Do not create a marketing landing page. Open directly into the product.
+- Use realistic, uneven fictional demo data with typos, mixed languages, and irregular timestamps.
 
 ## 4. Animation and 3D Experience
 
-There must be exactly TWO 3D scenes.
+The locked opening intro (`IntroScreen`) reuses `design/VYRA_3D_intro_v4.html` verbatim (particle cloud with 14 `SH` shapes, 10 numbered `boxes`, glowing `solid` butterfly plane, account labels, `#cap`, `#list`, `#ring`, and the `#fly` 3D jet plane + walking girl + falling stars + S-shaped flight).
 
-### Scene 1: Attack Graph
+The shared app shell (`AppShell`) reuses the exact same `#fly` 3D plane, SVG girl, falling stars, S-shaped flight, and `#sw` toggle sequence on Inbox, Case, and Evidence.
 
-Visualise accounts, messages, and images as nodes in a spatial graph.
-
-- Nodes should appear as evidence is discovered.
-- Connections should form progressively.
-- Connections must represent actual evidence-based relationships.
-- Clicking a node must explain why it is connected.
-- Particles may be used purposefully within this graph to represent evidence movement or connection formation.
-- Do not use particles as decorative background effects.
-
-### Scene 2: Evidence Chain
-
-Visualise evidence records as solid blocks connected sequentially.
-
-- Each record connects to the previous record.
-- If a record is altered, the chain must visibly break at that record.
-- The visualisation must communicate evidence integrity clearly.
+In Stage 5, the two product scenes remain:
+1. **Attack Graph**: accounts, messages, and images as nodes in a spatial graph; progressive evidence-based connections; clicking a node explains why it is connected; purposeful particles only.
+2. **Evidence Chain**: solid sequential blocks linked chronologically; altering a record visibly breaks the chain at that record.
 
 ### 3D implementation rules
 
-- Use geometry created in code.
-- Do not download external 3D models.
-- Lazy-load 3D scenes.
-- Aim for 60 FPS on a mid-range laptop.
-- Pause animations when scenes are offscreen.
-- Respect `prefers-reduced-motion`.
-- Every 3D scene must have an accessible 2D alternative.
-- Do not create additional 3D scenes.
-
-### Custom Cursor
-
-Create a distinctive custom cursor that complements the approved visual identity.
-
-It may include:
-- A subtle tracking ring.
-- Restrained interaction feedback.
-- Contextual states when hovering over evidence, graph nodes, and clickable controls.
-
-Requirements:
-- Do not make the cursor distracting.
-- Preserve normal pointer behaviour on touch devices.
-- Maintain keyboard accessibility.
-- Do not hide the cursor unnecessarily.
-- Cursor effects must not interfere with clicking or selecting text.
+- Use geometry created in code; do not download external 3D models.
+- Respect `prefers-reduced-motion` (matching the reference: stop wing/bob/jet/leg animations, skip flight animation and switch theme immediately, snap scroll transitions to `auto`).
+- Preserve normal pointer behaviour on touch devices and keep keyboard accessibility intact.
+- Provide accessible 2D alternatives for Stage 5 scenes.
 
 ## 5. Privacy and Honesty Requirements
 

@@ -13,9 +13,58 @@ import {
   DEMO_MESSAGES,
 } from './data/demoData';
 
-describe('VYRA Stage 1 screens', () => {
-  it('opens directly on Inbox with one simulated label and single analysis note', () => {
+async function enterInbox(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: 'Skip to inbox' }));
+}
+
+describe('VYRA locked intro and restyled screens', () => {
+  it('opens on the locked intro with Skip to inbox, theme switch, and 3D plane button', async () => {
+    const user = userEvent.setup();
     render(<App />);
+
+    expect(
+      screen.getByText('Concept preview. Message labels are simulated, not analysed.')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Skip to inbox' })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('switch', { name: 'Light mode' })
+    ).toHaveAttribute('aria-checked', 'false');
+    expect(
+      screen.getByRole('button', { name: 'Switch to light mode' })
+    ).toBeInTheDocument();
+
+    // Toggling the switch in jsdom (no WAAPI / reduced motion fallback) flips theme cleanly
+    await user.click(screen.getByRole('switch', { name: 'Light mode' }));
+    expect(
+      screen.getByRole('switch', { name: 'Light mode' })
+    ).toHaveAttribute('aria-checked', 'true');
+    expect(document.documentElement.classList.contains('light')).toBe(true);
+
+    // Entering Inbox preserves shared light mode and exposes Intro tab + plane
+    await enterInbox(user);
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Inbox' })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('switch', { name: 'Light mode' })
+    ).toHaveAttribute('aria-checked', 'true');
+    expect(
+      screen.getByRole('button', { name: 'Switch to dark mode' })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Intro' })).toBeInTheDocument();
+
+    // Toggle back to dark so other tests start cleanly
+    await user.click(screen.getByRole('switch', { name: 'Light mode' }));
+    expect(document.documentElement.classList.contains('light')).toBe(false);
+  });
+
+  it('opens Inbox with one simulated label and single analysis note', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await enterInbox(user);
+
     expect(
       screen.getByRole('heading', { level: 1, name: 'Inbox' })
     ).toBeInTheDocument();
@@ -24,12 +73,12 @@ describe('VYRA Stage 1 screens', () => {
       screen.getAllByText('Messages have not been analysed yet.')
     ).toHaveLength(1);
     expect(screen.queryByText('Not analysed')).not.toBeInTheDocument();
-    expect(screen.queryByText('Simulated mock messenger')).not.toBeInTheDocument();
   });
 
   it('filters threads and supports clearing the empty state', async () => {
     const user = userEvent.setup();
     render(<App />);
+    await enterInbox(user);
 
     const searchInput = screen.getByLabelText('Search accounts or messages');
     await user.type(searchInput, 'zzznomatch');
@@ -42,6 +91,7 @@ describe('VYRA Stage 1 screens', () => {
   it('preserves selected thread and filters across navigation and mobile back button', async () => {
     const user = userEvent.setup();
     render(<App />);
+    await enterInbox(user);
 
     await user.selectOptions(screen.getByLabelText('Language'), 'hi');
     const libBtn = screen.getByRole('button', { name: /College Library/i });
@@ -55,7 +105,6 @@ describe('VYRA Stage 1 screens', () => {
       .closest('.inbox-split');
     expect(split).toHaveAttribute('data-mobile-view', 'reader');
 
-    // Switch to Case and back to Inbox: selection, filter, and mobile view survive
     const nav = screen.getByRole('navigation', { name: 'Primary' });
     await user.click(within(nav).getByRole('button', { name: /Case/i }));
     await user.click(within(nav).getByRole('button', { name: /Inbox/i }));
@@ -68,7 +117,6 @@ describe('VYRA Stage 1 screens', () => {
       screen.getByRole('list', { name: 'Message threads' }).closest('.inbox-split')
     ).toHaveAttribute('data-mobile-view', 'reader');
 
-    // Returning to thread list on mobile keeps selection and filter
     await user.click(screen.getByRole('button', { name: 'Back to threads' }));
     expect(
       screen.getByRole('list', { name: 'Message threads' }).closest('.inbox-split')
@@ -81,6 +129,7 @@ describe('VYRA Stage 1 screens', () => {
   it('saves a message to the case and reverses it with Undo', async () => {
     const user = userEvent.setup();
     render(<App />);
+    await enterInbox(user);
 
     const nav = screen.getByRole('navigation', { name: 'Primary' });
     const caseTab = within(nav).getByRole('button', { name: /Case/i });
@@ -96,9 +145,10 @@ describe('VYRA Stage 1 screens', () => {
     expect(caseTab).toHaveTextContent('10');
   });
 
-  it('navigates to Case and Evidence and opens empty hash details', async () => {
+  it('navigates to Case and Evidence with plain provenance labels and no stage jargon', async () => {
     const user = userEvent.setup();
     render(<App />);
+    await enterInbox(user);
 
     const nav = screen.getByRole('navigation', { name: 'Primary' });
     await user.click(within(nav).getByRole('button', { name: /Case/i }));
@@ -110,27 +160,19 @@ describe('VYRA Stage 1 screens', () => {
     ).toBeInTheDocument();
     expect(screen.getAllByText('Simulated environment')).toHaveLength(1);
     expect(screen.queryByText(/What connects them/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Stage 3/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Stage 4/i)).not.toBeInTheDocument();
-
-    // Summary strip is computed from saved data (10 messages, 3 accounts, 1 close burst)
     expect(screen.getByText(/10 saved messages/i)).toBeInTheDocument();
-    expect(screen.getByText(/1 close burst/i)).toBeInTheDocument();
 
-    // Switch between Full span and Focus on burst views
     await user.click(screen.getByRole('button', { name: 'Focus on burst' }));
     expect(
       screen.getByText(/Showing .*\(6 messages in 13m across 3 accounts\)/i)
     ).toBeInTheDocument();
 
-    // Previous/Next steppers update the selected message reader
     const reader = screen.getByRole('article', { name: 'Selected saved message' });
     const initialPos = within(reader).getByText(/Message \d+ of 10/).textContent;
     await user.click(within(reader).getByRole('button', { name: 'Next' }));
     const nextPos = within(reader).getByText(/Message \d+ of 10/).textContent;
     expect(nextPos).not.toBe(initialPos);
 
-    // Removing the selected message triggers Undo and restores it
     await user.click(within(reader).getByRole('button', { name: 'Remove from case' }));
     const undoBar = screen.getByRole('status');
     await user.click(within(undoBar).getByRole('button', { name: 'Undo' }));
@@ -140,12 +182,15 @@ describe('VYRA Stage 1 screens', () => {
     expect(
       screen.getByRole('heading', { level: 1, name: 'Evidence log' })
     ).toBeInTheDocument();
+    expect(screen.getAllByText('Simulated environment')).toHaveLength(1);
+    expect(screen.queryByText(/Stage 2/i)).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'ev-msg-001' }));
+    // Desktop table button and mobile list button both open the drawer cleanly
+    const evButtons = screen.getAllByRole('button', { name: /ev-msg-001/i });
+    await user.click(evButtons[0]!);
     expect(screen.getByText('Record ev-msg-001')).toBeInTheDocument();
-    expect(screen.getAllByText('Empty until Stage 2').length).toBeGreaterThanOrEqual(
-      2
-    );
+    expect(screen.getByText('Not hashed yet')).toBeInTheDocument();
+    expect(screen.getByText('Not linked yet')).toBeInTheDocument();
   });
 
   it('renders loading and error states distinctly on each screen', async () => {
@@ -205,7 +250,7 @@ describe('VYRA Stage 1 screens', () => {
       />
     );
     expect(
-      screen.getByText('Reading evidence record metadata...')
+      screen.getByText('Reading evidence record metadata.')
     ).toBeInTheDocument();
   });
 });

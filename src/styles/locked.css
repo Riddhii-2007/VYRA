@@ -1,0 +1,434 @@
+/* Locked reference styles reused verbatim from design/VYRA_3D_intro_v4.html */
+
+/* Butterfly logo wing animation */
+.logo {
+  font: 500 25px 'Newsreader', Georgia, serif;
+  letter-spacing: 0.14em;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.logo .w {
+  transform-origin: 100px 188px;
+  animation: vyra-wing-o 3.6s ease-in-out infinite;
+}
+
+@keyframes vyra-wing-o {
+  50% {
+    transform: rotate(6deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .logo .w {
+    animation: none;
+  }
+}
+
+/* Shared header, 3D raised nav tabs, and pill switch */
+.vyra-header {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: calc(12px + env(safe-area-inset-top, 0px)) 20px 12px;
+  background: var(--bg);
+}
+
+.vyra-header nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  perspective: 500px;
+  padding-bottom: 6px;
+}
+
+.vyra-header nav button {
+  font: 700 14px 'Atkinson Hyperlegible', sans-serif;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 7px 14px;
+  cursor: pointer;
+  box-shadow: 0 5px 0 var(--line), 0 10px 14px rgba(0, 0, 0, 0.35);
+  transform: rotateX(14deg);
+  transition: transform 0.18s, box-shadow 0.18s;
+}
+
+.vyra-header nav button:hover {
+  transform: translateY(-3px) rotateX(-10deg);
+  box-shadow: 0 8px 0 var(--line), 0 16px 18px rgba(0, 0, 0, 0.35);
+}
+
+.vyra-header nav button:active,
+.vyra-header nav button[aria-current='true'],
+.vyra-header nav button[aria-current='page'] {
+  background: var(--cyan);
+  color: var(--bg);
+  border-color: var(--cyan);
+  transform: translateY(4px) rotateX(6deg);
+  box-shadow: 0 1px 0 var(--line), 0 0 16px var(--cyan);
+}
+
+.vyra-header nav button:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vyra-header nav button {
+    transition: none;
+  }
+}
+
+.vyra-header #sw {
+  position: relative;
+  width: 51px;
+  height: 31px;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: #39494B;
+  cursor: pointer;
+  transition: background 0.25s;
+  flex-shrink: 0;
+}
+
+.vyra-header #sw::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  background: #FFF;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
+  transition: transform 0.25s;
+}
+
+.vyra-header #sw:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+.light .vyra-header #sw {
+  background: #00707A;
+}
+
+.light #sw::after {
+  transform: translateX(20px);
+}
+
+/* Shared 3D plane, girl, and falling stars */
+#fly {
+  position: fixed;
+  z-index: 5;
+  top: auto;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  left: auto;
+  right: 20px;
+  width: 118px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+#fly:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 4px;
+  border-radius: 8px;
+}
+
+#fly svg {
+  width: 100%;
+  display: block;
+  position: relative;
+  transform: scaleX(-1);
+  animation: bob 3s ease-in-out infinite;
+}
+
+.light #fly {
+  left: auto;
+}
+
+.light #fly svg {
+  transform: scaleX(-1);
+}
+
+#jet {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  animation: bob 3s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes bob {
+  50% {
+    translate: 0 -6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #fly svg,
+  #jet {
+    animation: none;
+  }
+}
+
+#girl {
+  position: fixed;
+  z-index: 6;
+  left: 0;
+  top: 0;
+  width: 36px;
+  height: 52px;
+  pointer-events: none;
+  display: none;
+  color: var(--text);
+}
+
+#girl .leg {
+  fill: none;
+  stroke-width: 4;
+  stroke-linecap: round;
+  transform-origin: 15px 38px;
+}
+
+#girl .two {
+  transform-origin: 23px 38px;
+}
+
+#girl.walk .leg {
+  animation: step 0.36s ease-in-out infinite alternate;
+}
+
+#girl.walk .two {
+  animation-direction: alternate-reverse;
+}
+
+@keyframes step {
+  from {
+    transform: rotate(30deg);
+  }
+  to {
+    transform: rotate(-30deg);
+  }
+}
+
+.star {
+  position: fixed;
+  z-index: 4;
+  pointer-events: none;
+  clip-path: polygon(
+    50% 0,
+    62% 36%,
+    100% 50%,
+    62% 64%,
+    50% 100%,
+    38% 64%,
+    0 50%,
+    38% 36%
+  );
+}
+
+@media (max-width: 700px) {
+  .vyra-header {
+    padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 4px;
+  }
+
+  .logo {
+    font-size: 20px;
+  }
+
+  .vyra-header nav {
+    order: 3;
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .vyra-header nav button {
+    padding: 6px 8px;
+  }
+
+  #fly {
+    bottom: 44%;
+    width: 92px;
+    right: 8px;
+  }
+
+  /* On Inbox/Case/Evidence phones, park at bottom-right so content stays readable */
+  #fly.fly-app-mode {
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    width: 92px;
+    right: 10px;
+  }
+}
+
+/* Intro-only locked rules */
+.vyra-intro-canvas {
+  position: fixed;
+  inset: 0;
+  touch-action: pan-y;
+}
+
+#track {
+  height: 700vh;
+}
+
+#bar {
+  position: fixed;
+  z-index: 4;
+  left: 0;
+  top: 0;
+  height: 3px;
+  background: var(--cyan);
+}
+
+#cap {
+  position: fixed;
+  z-index: 2;
+  left: 24px;
+  bottom: 28px;
+  width: min(430px, calc(100% - 48px));
+  pointer-events: none;
+  background: linear-gradient(150deg, var(--line), var(--surface) 55%);
+  border-left: 4px solid var(--cyan);
+  border-radius: 14px;
+  padding: 18px 20px;
+  transform: perspective(900px) rotateY(11deg) rotateX(5deg);
+  transform-origin: left bottom;
+  box-shadow:
+    1px 1px 0 var(--line),
+    2px 2px 0 var(--line),
+    3px 3px 0 var(--line),
+    4px 4px 0 var(--line),
+    5px 5px 0 var(--line),
+    6px 6px 0 var(--line),
+    7px 7px 0 var(--line),
+    18px 24px 34px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+#cap h1 {
+  font: 500 39px/1.1 'Newsreader', Georgia, serif;
+  margin-bottom: 8px;
+  color: var(--text);
+}
+
+#tag {
+  font-weight: 700;
+}
+
+#cap small {
+  display: block;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+#key {
+  font-size: 14px;
+  margin: 6px 0;
+}
+
+#key span {
+  display: inline-block;
+  margin-right: 10px;
+}
+
+.light #tag,
+.light #list small,
+.light #key {
+  filter: brightness(0.45);
+}
+
+#list {
+  position: relative;
+  z-index: 2;
+  background: var(--bg);
+  padding: 90px max(20px, calc(50% - 340px)) 60vh;
+  list-style-position: inside;
+  margin: 0;
+}
+
+#list li {
+  background: var(--surface);
+  border: 0;
+  border-radius: 12px;
+  margin: 0 0 18px;
+  padding: 12px 16px;
+  transform: perspective(900px) rotateX(7deg);
+  box-shadow: 0 6px 0 var(--line), 0 16px 22px rgba(0, 0, 0, 0.4);
+  color: var(--text);
+}
+
+#list small {
+  display: block;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+#ring {
+  position: fixed;
+  z-index: 2;
+  width: 26px;
+  height: 26px;
+  margin: -13px;
+  border: 1px solid var(--cyan);
+  border-radius: 50%;
+  pointer-events: none;
+  display: none;
+}
+
+.tagl {
+  position: fixed;
+  z-index: 2;
+  translate: -50% -50%;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--text);
+  white-space: nowrap;
+  display: none;
+}
+
+button.tagl {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  touch-action: manipulation;
+  border: 0;
+  background: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+button.tagl:focus-visible {
+  outline: 2px solid var(--cyan);
+}
+
+@media (max-width: 700px) {
+  #cap {
+    left: 12px;
+    bottom: 12px;
+    width: calc(100% - 24px);
+    height: 250px;
+    overflow: hidden;
+    padding: 12px 14px;
+    font-size: 14px;
+  }
+
+  #cap h1 {
+    font-size: 25px;
+  }
+}
