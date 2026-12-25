@@ -85,7 +85,7 @@ export const DEMO_MEDIA: MediaItem[] = [
     height: 1350,
     placeholderLabel: 'Placeholder image A (reused across two accounts)',
     description:
-      'Synthetic placeholder only. Represents a single image file attached by both @rohan_v92 and @night_owl.404 so Stage 4 can detect reuse.',
+      'Synthetic placeholder only. Represents a single image file attached by both @rohan_v92 and @night_owl.404.',
     createdAt: '2026-12-19T23:55:00+05:30',
     sha256: null,
     perceptualHash: null,

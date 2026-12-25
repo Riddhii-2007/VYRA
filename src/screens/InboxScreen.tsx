@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState, type CSSProperties } from 'react';
+import '../styles/inbox3d.css';
 import {
   LANGUAGE_LABELS,
   type Account,
@@ -320,7 +321,10 @@ export function InboxScreen({
                   {filteredThreads.length === 1 ? 'thread' : 'threads'}
                 </p>
 
-                <ul className="thread-list" aria-label="Message threads">
+                <ul
+                  className="thread-list inbox3d-list"
+                  aria-label="Message threads"
+                >
                   {filteredThreads.map((thread) => {
                     const isSelected = activeThread?.threadId === thread.threadId;
                     const savedCount = thread.messages.filter((m) =>
@@ -328,7 +332,10 @@ export function InboxScreen({
                     ).length;
 
                     return (
-                      <li key={thread.threadId} className="thread-item">
+                      <li
+                        key={thread.threadId}
+                        className="thread-item inbox3d-item"
+                      >
                         <button
                           ref={(node) => {
                             if (node) {
@@ -338,7 +345,7 @@ export function InboxScreen({
                             }
                           }}
                           type="button"
-                          className="thread-btn"
+                          className="thread-btn inbox3d-thread"
                           aria-pressed={isSelected}
                           onClick={() => handleSelectThread(thread.threadId)}
                         >
@@ -383,7 +390,10 @@ export function InboxScreen({
               </div>
 
               {activeThread && (
-                <div className="inbox-reader-col" aria-label="Selected thread">
+                <div
+                  className="inbox-reader-col inbox3d-reader-shell"
+                  aria-label="Selected thread"
+                >
                   <div className="mobile-back-row">
                     <button
                       type="button"
@@ -407,20 +417,27 @@ export function InboxScreen({
                     </p>
                   </div>
 
-                  <div>
-                    {activeThread.messages.map((msg) => {
+                  <div
+                    key={activeThread.threadId}
+                    className="inbox3d-message-list"
+                  >
+                    {activeThread.messages.map((msg, msgIndex) => {
                       const sender = accountById.get(msg.accountId);
                       const isSaved = savedSet.has(msg.id);
                       const attachedMedia = msg.mediaIds
                         .map((id) => mediaById.get(id))
                         .filter((item): item is MediaItem => Boolean(item));
+                      const staggerStyle = {
+                        '--inbox3d-index': Math.min(msgIndex, 8),
+                      } as CSSProperties;
 
                       return (
                         <article
                           key={msg.id}
-                          className={`message-entry ${
+                          style={staggerStyle}
+                          className={`message-entry inbox3d-message ${
                             msg.direction === 'outgoing'
-                              ? 'message-outgoing'
+                              ? 'message-outgoing inbox3d-message-outgoing'
                               : ''
                           }`}
                         >
