@@ -13,21 +13,66 @@ export interface PrivateDetailSpan {
   end: number;
   kind: PrivateDetailKind;
   label: string;
+  /** Short chip label shown next to blurred dummy characters. */
+  shortLabel: string;
+  /** Dummy placeholder characters to blur; NEVER derived from real value. */
+  dummyText: string;
+  /** Text mask kept for clipboard copying, exports, drafts, and logs. */
   mask: string;
 }
 
 export const PRIVATE_DETAIL_META: Record<
   PrivateDetailKind,
-  { label: string; mask: string }
+  { label: string; shortLabel: string; dummyText: string; mask: string }
 > = {
-  aadhaar: { label: 'Aadhaar number', mask: '[Aadhaar hidden]' },
-  pan: { label: 'PAN number', mask: '[PAN hidden]' },
-  bank_ifsc: { label: 'Bank account or IFSC', mask: '[bank detail hidden]' },
-  card: { label: 'Card number', mask: '[card hidden]' },
-  upi: { label: 'UPI ID', mask: '[UPI ID hidden]' },
-  otp: { label: 'OTP code', mask: '[OTP hidden]' },
-  phone: { label: 'Phone number', mask: '[phone hidden]' },
-  address: { label: 'Address', mask: '[address hidden]' },
+  aadhaar: {
+    label: 'Aadhaar number',
+    shortLabel: 'Aadhaar',
+    dummyText: '0000 0000 0000',
+    mask: '[Aadhaar hidden]',
+  },
+  pan: {
+    label: 'PAN number',
+    shortLabel: 'PAN',
+    dummyText: 'XXXXX0000X',
+    mask: '[PAN hidden]',
+  },
+  bank_ifsc: {
+    label: 'Bank account or IFSC',
+    shortLabel: 'Bank',
+    dummyText: '000000000000',
+    mask: '[bank detail hidden]',
+  },
+  card: {
+    label: 'Card number',
+    shortLabel: 'Card',
+    dummyText: '0000 0000 0000 0000',
+    mask: '[card hidden]',
+  },
+  upi: {
+    label: 'UPI ID',
+    shortLabel: 'UPI',
+    dummyText: 'name@bank',
+    mask: '[UPI ID hidden]',
+  },
+  otp: {
+    label: 'OTP code',
+    shortLabel: 'OTP',
+    dummyText: '000000',
+    mask: '[OTP hidden]',
+  },
+  phone: {
+    label: 'Phone number',
+    shortLabel: 'Phone',
+    dummyText: '000-000-0000',
+    mask: '[phone hidden]',
+  },
+  address: {
+    label: 'Address',
+    shortLabel: 'Address',
+    dummyText: 'Hidden street, 000000',
+    mask: '[address hidden]',
+  },
 };
 
 const ORDINARY_EMAIL_DOMAINS = new Set([
@@ -100,7 +145,8 @@ function collectMatches(
   text: string,
   regex: RegExp,
   kind: PrivateDetailKind,
-  accept?: (raw: string, start: number) => boolean
+  accept?: (raw: string, start: number) => boolean,
+  override?: { label?: string; shortLabel?: string; dummyText?: string }
 ): PrivateDetailSpan[] {
   const spans: PrivateDetailSpan[] = [];
   const meta = PRIVATE_DETAIL_META[kind];
@@ -120,7 +166,9 @@ function collectMatches(
       start,
       end: start + raw.length,
       kind,
-      label: meta.label,
+      label: override?.label ?? meta.label,
+      shortLabel: override?.shortLabel ?? meta.shortLabel,
+      dummyText: override?.dummyText ?? meta.dummyText,
       mask: meta.mask,
     });
   }
@@ -172,9 +220,19 @@ export function findPrivateDetails(text: string): PrivateDetailSpan[] {
     ...collectMatches(text, /\b[A-Z]{5}\d{4}[A-Z]\b/, 'pan')
   );
 
-  // IFSC code (SBIN0001234)
+  // IFSC code (ABCD0123456)
   candidates.push(
-    ...collectMatches(text, /\b[A-Z]{4}0[A-Z0-9]{6}\b/, 'bank_ifsc')
+    ...collectMatches(
+      text,
+      /\b[A-Z]{4}0[A-Z0-9]{6}\b/,
+      'bank_ifsc',
+      undefined,
+      {
+        label: 'IFSC code',
+        shortLabel: 'IFSC',
+        dummyText: 'XXXX0000000',
+      }
+    )
   );
 
   // Labelled bank account number (9-18 digits after account/a/c/bank/khata/IFSC cue)

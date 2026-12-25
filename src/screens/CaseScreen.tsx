@@ -7,7 +7,6 @@ import {
   type Message,
 } from '../types/domain';
 import {
-  formatBytes,
   formatFullTime,
   formatShortTime,
   htmlLangForLanguage,
@@ -20,7 +19,7 @@ import {
   positionPercent,
   type TimelineBurst,
 } from '../utils/timeline';
-import { ImageIcon } from '../components/Icons';
+import { AttachmentCard } from '../components/AttachmentCard';
 import { MaskedMessageText } from '../components/MaskedMessageText';
 import { ProtectedMessageGate } from '../components/ProtectedMessageGate';
 import { maskPrivateDetails } from '../detection/privateDetails';
@@ -45,6 +44,7 @@ interface CaseScreenProps {
   onGoToInbox: () => void;
   onRestoreDemoCase: () => void;
   onOpenComplaintHelper?: () => void;
+  onOpenAttackGraph?: () => void;
   detectionResults?: Map<string, MessageDetectionResult>;
   releasedMessageIds?: Set<string>;
   onToggleReleaseMessage?: (messageId: string) => void;
@@ -78,6 +78,7 @@ export function CaseScreen({
   onGoToInbox,
   onRestoreDemoCase,
   onOpenComplaintHelper,
+  onOpenAttackGraph,
   detectionResults,
   releasedMessageIds,
   onToggleReleaseMessage,
@@ -844,16 +845,11 @@ export function CaseScreen({
                     })()}
 
                     {selectedMedia.map((item) => (
-                      <div key={item.id} className="media-placeholder">
-                        <div className="media-placeholder-title">
-                          <ImageIcon size={16} />
-                          <span>{item.placeholderLabel}</span>
-                        </div>
-                        <p className="media-placeholder-meta">
-                          {item.fileName} · {formatBytes(item.sizeBytes)} · No file
-                          fingerprint yet
-                        </p>
-                      </div>
+                      <AttachmentCard
+                        key={item.id}
+                        item={item}
+                        resetEpoch={maskResetEpoch}
+                      />
                     ))}
 
                     <div className="case-reader-meta">
@@ -911,6 +907,17 @@ export function CaseScreen({
                     Leads only, not proof that separate accounts belong to the
                     same person or are coordinated.
                   </p>
+                  {onOpenAttackGraph && (
+                    <div className="mb-3">
+                      <button
+                        type="button"
+                        className="btn btn-quiet btn-sm"
+                        onClick={onOpenAttackGraph}
+                      >
+                        Open attack graph
+                      </button>
+                    </div>
+                  )}
                   <ul className="case-plain-list">
                     {accountLinks.map((link) => {
                       const accA = accountById.get(link.accountIds[0]);

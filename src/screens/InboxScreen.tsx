@@ -1,11 +1,6 @@
-import {
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type FormEvent,
-} from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import '../styles/inbox3d.css';
+import { AttachmentCard } from '../components/AttachmentCard';
 import {
   CATEGORY_LABELS,
   formatInferenceMs,
@@ -23,13 +18,11 @@ import {
   type Message,
 } from '../types/domain';
 import {
-  formatBytes,
   formatFullTime,
   formatShortTime,
   htmlLangForLanguage,
   scriptClassForLanguage,
 } from '../utils/format';
-import { ImageIcon } from '../components/Icons';
 
 export type ScreenLoadState = 'ready' | 'loading' | 'error';
 
@@ -120,6 +113,7 @@ export function InboxScreen({
   const activeState = viewState ?? localViewState;
 
   const readerHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const messageListRef = useRef<HTMLDivElement | null>(null);
   const threadButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
 
   function updateViewState(patch: Partial<InboxViewState>) {
@@ -220,6 +214,16 @@ export function InboxScreen({
     }
     return compareEarlyWarning(activeThread.messages);
   }, [detectionResults, activeThread]);
+
+  // Opening a thread scrolls only the message list to the newest message,
+  // never jumping the whole page.
+  useEffect(() => {
+    const listEl = messageListRef.current;
+    if (!listEl) {
+      return;
+    }
+    listEl.scrollTop = listEl.scrollHeight;
+  }, [activeThread?.threadId, activeThread?.messages.length]);
 
   const hasFilters =
     activeState.searchQuery.trim().length > 0 ||
@@ -747,8 +751,14 @@ export function InboxScreen({
                   </div>
 
                   <div
+                    ref={messageListRef}
                     key={activeThread.threadId}
                     className="inbox3d-message-list"
+                    style={{
+                      maxHeight: '62vh',
+                      overflowY: 'auto',
+                      paddingRight: '6px',
+                    }}
                   >
                     {activeThread.messages.map((msg, msgIndex) => {
                       const sender = accountById.get(msg.accountId);
@@ -840,19 +850,11 @@ export function InboxScreen({
                               />
 
                               {attachedMedia.map((item) => (
-                                <div key={item.id} className="media-placeholder">
-                                  <div className="media-placeholder-title">
-                                    <ImageIcon size={16} />
-                                    <span>{item.placeholderLabel}</span>
-                                  </div>
-                                  <p className="media-placeholder-meta">
-                                    {item.fileName} · {item.width} × {item.height} ·{' '}
-                                    {formatBytes(item.sizeBytes)}
-                                  </p>
-                                  <p className="media-placeholder-meta">
-                                    {item.description}
-                                  </p>
-                                </div>
+                                <AttachmentCard
+                                  key={item.id}
+                                  item={item}
+                                  resetEpoch={maskResetEpoch}
+                                />
                               ))}
                             </>
                           )}

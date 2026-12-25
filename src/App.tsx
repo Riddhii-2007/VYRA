@@ -59,13 +59,14 @@ import {
   ComplaintScreen,
   type ComplaintDraftState,
 } from './screens/ComplaintScreen';
+import { AttackGraphScreen } from './screens/AttackGraphScreen';
 import {
   INITIAL_COMPLAINT_OPTIONS,
   scrubDraftOnLock,
   type ComplaintOptions,
 } from './utils/complaintPack';
 
-type AppView = 'intro' | ScreenId | 'verify' | 'complaint';
+type AppView = 'intro' | ScreenId | 'verify' | 'complaint' | 'graph';
 
 interface UndoState {
   label: string;
@@ -268,6 +269,9 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
       if (window.location.hash === '#complaint') {
         return 'complaint';
       }
+      if (window.location.hash === '#graph') {
+        return 'graph';
+      }
     }
     return 'intro';
   });
@@ -395,6 +399,9 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
       } else if (window.location.hash === '#complaint') {
         planeRef.current?.cancelFlight();
         setView('complaint');
+      } else if (window.location.hash === '#graph') {
+        planeRef.current?.cancelFlight();
+        setView('graph');
       }
     };
     window.addEventListener('hashchange', syncHash);
@@ -474,9 +481,12 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
       window.location.hash = 'verify';
     } else if (nextView === 'complaint') {
       window.location.hash = 'complaint';
+    } else if (nextView === 'graph') {
+      window.location.hash = 'graph';
     } else if (
       window.location.hash === '#verify' ||
-      window.location.hash === '#complaint'
+      window.location.hash === '#complaint' ||
+      window.location.hash === '#graph'
     ) {
       history.replaceState(
         null,
@@ -1430,7 +1440,7 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
           activeScreen={
             view === 'verify'
               ? 'evidence'
-              : view === 'complaint'
+              : view === 'complaint' || view === 'graph'
                 ? 'case'
                 : view
           }
@@ -1449,7 +1459,8 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
                 view === 'inbox' ||
                 view === 'case' ||
                 view === 'evidence' ||
-                view === 'complaint'
+                view === 'complaint' ||
+                view === 'graph'
                   ? 'calc(104px + env(safe-area-inset-bottom, 0px))'
                   : undefined,
             }}
@@ -1484,6 +1495,7 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
               onGoToInbox={() => handleNavigate('inbox')}
               onRestoreDemoCase={handleRestoreDemoCase}
               onOpenComplaintHelper={() => handleNavigate('complaint')}
+              onOpenAttackGraph={() => handleNavigate('graph')}
               detectionResults={detectionResults}
               releasedMessageIds={releasedMessageIds}
               onToggleReleaseMessage={handleToggleReleaseMessage}
@@ -1550,6 +1562,21 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
             />
           )}
 
+          {view === 'graph' && (
+            <AttackGraphScreen
+              incident={incident}
+              accounts={allAccounts}
+              messages={inboxMessages}
+              media={DEMO_MEDIA}
+              accountLinks={accountLinks}
+              detectionResults={detectionResults}
+              releasedMessageIds={releasedMessageIds}
+              maskResetEpoch={maskResetEpoch}
+              onDetailRevealChange={handleDetailRevealChange}
+              onBackToCase={() => handleNavigate('case')}
+            />
+          )}
+
           {undoState && (
             <div
               className="undo-bar"
@@ -1587,7 +1614,8 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
           {(view === 'inbox' ||
             view === 'case' ||
             view === 'evidence' ||
-            view === 'complaint') && (
+            view === 'complaint' ||
+            view === 'graph') && (
             <button
               type="button"
               className="btn btn-quiet btn-sm"

@@ -429,10 +429,7 @@ function buildReason(hits: RuleHit[]): string {
     return 'No threat, coercion, refusal pressure, or personal-info rule matched.';
   }
   const uniqueLabels = Array.from(new Set(hits.map((h) => h.label)));
-  if (uniqueLabels.length === 1) {
-    return `${uniqueLabels[0]}.`;
-  }
-  return `${uniqueLabels.slice(0, 2).join('; ')}.`;
+  return `${uniqueLabels.join('; ')}.`;
 }
 
 /**

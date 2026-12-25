@@ -395,6 +395,37 @@ describe('VYRA locked intro and restyled screens', () => {
     expect(
       within(linksSection).getByRole('button', { name: 'Hide quote' })
     ).toBeInTheDocument();
+
+    // Open #graph (Stage 8 Attack Graph) — falls back cleanly to List view without WebGL in jsdom
+    await user.click(
+      within(linksSection).getByRole('button', { name: 'Open attack graph' })
+    );
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Attack graph' })
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Graph legend')).toHaveTextContent(
+      /Sent \/ attached \(structural\)/i
+    );
+    expect(screen.getByLabelText('Graph legend')).toHaveTextContent(
+      /Held message \(Protected View\)/i
+    );
+    expect(screen.getByLabelText('Graph legend')).toHaveTextContent(
+      /Strong lead \(solid tube\)/i
+    );
+    expect(
+      await screen.findByText(/3D view is unavailable/i)
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Leads list')).toHaveTextContent(
+      /Leads only, not proof/i
+    );
+    expect(
+      await within(screen.getByLabelText('Leads list')).findByText(
+        /Simulated/i,
+        {},
+        { timeout: 3000 }
+      )
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Back to case' }));
     expect(screen.getByText(/10 saved messages/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Focus on burst' }));

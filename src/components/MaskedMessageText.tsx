@@ -22,9 +22,11 @@ interface MaskedMessageTextProps {
 }
 
 /**
- * Masks detected private details on screen by default.
- * Tap a masked span to reveal it for 10 seconds, after which it re-masks.
- * Copying always places the masked version on the clipboard, even while revealed.
+ * Masks detected private details as blurred dummy chips with a short type label
+ * (e.g. Aadhaar, PAN, Bank, IFSC). The real value is NEVER present in the DOM,
+ * HTML attributes, or screen-reader text until the user taps to reveal it.
+ * Revealed values re-mask automatically after 10 seconds or on resetEpoch.
+ * Copying always places the text mask ([... hidden]) on the clipboard.
  */
 export function MaskedMessageText({
   text,
@@ -114,14 +116,21 @@ export function MaskedMessageText({
     }
     const key = `${span.kind}-${span.start}-${span.end}`;
     const isRevealed = revealedKeys.has(key);
-    const rawSegment = text.slice(span.start, span.end);
 
     nodes.push(
       <button
         key={key}
         type="button"
         className="btn btn-quiet btn-sm"
-        style={{ display: 'inline', padding: '1px 6px', margin: '0 2px' }}
+        data-private-chip={span.shortLabel}
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '6px',
+          padding: '1px 7px',
+          margin: '0 2px',
+          verticalAlign: 'baseline',
+        }}
         aria-label={
           isRevealed
             ? `Hide ${span.label}`
@@ -129,7 +138,23 @@ export function MaskedMessageText({
         }
         onClick={() => handleToggleReveal(key)}
       >
-        {isRevealed ? rawSegment : span.mask}
+        <span style={{ fontSize: '12px', opacity: 0.9 }}>
+          {span.shortLabel}
+        </span>
+        {isRevealed ? (
+          <span>{text.slice(span.start, span.end)}</span>
+        ) : (
+          <span
+            aria-hidden="true"
+            style={{
+              filter: 'blur(4px)',
+              userSelect: 'none',
+              letterSpacing: '0.04em',
+            }}
+          >
+            {span.dummyText}
+          </span>
+        )}
       </button>
     );
     cursor = span.end;

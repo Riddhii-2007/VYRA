@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MaskedMessageText } from '../components/MaskedMessageText';
+import { DEMO_MESSAGES } from '../data/demoData';
 import { findPrivateDetails, maskPrivateDetails } from './privateDetails';
 import { analyzeMessagesWithRules } from './rules';
 import { testSetToMessages } from './testSet';
@@ -15,7 +16,7 @@ describe('Private details detection, masking, and log safety', () => {
     const samples: Array<[string, string]> = [
       ['My Aadhaar is 2345 6789 0123', '[Aadhaar hidden]'],
       ['PAN: ABCDE1234F', '[PAN hidden]'],
-      ['IFSC SBIN0001234 and Account No 123456789012', '[bank detail hidden]'],
+      ['IFSC ABCD0123456 and Account No 123456789012', '[bank detail hidden]'],
       ['Card 4532 0151 1283 0366', '[card hidden]'],
       ['Pay to meera.k@okaxis now', '[UPI ID hidden]'],
       ['Your OTP is 482910', '[OTP hidden]'],
@@ -32,6 +33,15 @@ describe('Private details detection, masking, and log safety', () => {
 
     // Ordinary email must not be mistaken for a UPI ID
     expect(findPrivateDetails('Send notes to meera@gmail.com')).toEqual([]);
+  });
+
+  it('mentions Aadhaar, PAN, and bank/IFSC details in the warning reason for msg-016 without changing when it warns', () => {
+    const results = analyzeMessagesWithRules(DEMO_MESSAGES);
+    const dummyRes = results.find((r) => r.messageId === 'msg-016')!;
+    expect(dummyRes.action).toBe('warn');
+    expect(dummyRes.reason).toMatch(/aadhaar/i);
+    expect(dummyRes.reason).toMatch(/pan/i);
+    expect(dummyRes.reason).toMatch(/bank|ifsc/i);
   });
 
   it('never keeps raw matchedText on RuleHit results and formats sub-ms timings as under 1 ms', () => {
@@ -64,35 +74,54 @@ describe('Private details detection, masking, and log safety', () => {
     expect(formatInferenceMs(1.25)).toBe('1.25 ms');
   });
 
-  it('masks on screen, reveals on tap, re-masks after 10 seconds, and keeps mask on copy', () => {
+  it('renders blurred dummy chips with no real value in DOM/attributes/SR text until revealed, re-masks after 10s, and keeps text mask on copy', () => {
     vi.useFakeTimers();
-    const raw = 'Call 987-654-3210 now.';
-    render(<MaskedMessageText text={raw} />);
+    const raw =
+      'Aadhaar 2345 6789 0123, PAN ABCDE1234F, Account No 123456789012, IFSC ABCD0123456, Phone 987-654-3210.';
+    const { container } = render(<MaskedMessageText text={raw} />);
 
-    expect(screen.queryByText(/987-654-3210/)).not.toBeInTheDocument();
-    const revealBtn = screen.getByRole('button', {
+    // Real values MUST NOT appear anywhere in HTML, attributes, or text before reveal
+    for (const secret of [
+      '2345 6789 0123',
+      'ABCDE1234F',
+      '123456789012',
+      'ABCD0123456',
+      '987-654-3210',
+    ]) {
+      expect(container.innerHTML).not.toContain(secret);
+    }
+
+    // Small type labels are shown cleanly
+    expect(screen.getByText('Aadhaar')).toBeInTheDocument();
+    expect(screen.getByText('PAN')).toBeInTheDocument();
+    expect(screen.getByText('Bank')).toBeInTheDocument();
+    expect(screen.getByText('IFSC')).toBeInTheDocument();
+    expect(screen.getByText('Phone')).toBeInTheDocument();
+
+    const phoneBtn = screen.getByRole('button', {
       name: /Reveal Phone number for 10 seconds/i,
     });
-    expect(revealBtn).toHaveTextContent('[phone hidden]');
+    expect(phoneBtn).toHaveTextContent('000-000-0000');
 
-    fireEvent.click(revealBtn);
+    // Tap to reveal shows the real phone number
+    fireEvent.click(phoneBtn);
     expect(screen.getByText('987-654-3210')).toBeInTheDocument();
 
-    // Copying while revealed MUST still copy the masked text
+    // Copying while revealed MUST still put text masks ([... hidden]) on clipboard
     const setData = vi.fn();
-    fireEvent.copy(screen.getByText(/Call/i).closest('p')!, {
+    fireEvent.copy(phoneBtn.closest('p')!, {
       clipboardData: { setData },
     });
     expect(setData).toHaveBeenCalledWith(
       'text/plain',
-      'Call [phone hidden] now.'
+      'Aadhaar [Aadhaar hidden], PAN [PAN hidden], [bank detail hidden], IFSC [bank detail hidden], Phone [phone hidden].'
     );
 
-    // Automatically re-masks after 10 seconds
+    // Automatically re-masks after 10 seconds and removes real value from DOM again
     act(() => {
       vi.advanceTimersByTime(10_000);
     });
-    expect(screen.queryByText('987-654-3210')).not.toBeInTheDocument();
-    expect(screen.getByText('[phone hidden]')).toBeInTheDocument();
+    expect(container.innerHTML).not.toContain('987-654-3210');
+    expect(phoneBtn).toHaveTextContent('000-000-0000');
   });
 });
