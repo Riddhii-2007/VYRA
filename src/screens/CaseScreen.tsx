@@ -29,6 +29,7 @@ import {
   formatInferenceMs,
   type MessageDetectionResult,
 } from '../detection/types';
+import type { AccountLink } from '../linking/types';
 import type { ScreenLoadState } from './InboxScreen';
 
 interface CaseScreenProps {
@@ -49,6 +50,7 @@ interface CaseScreenProps {
   onToggleReleaseMessage?: (messageId: string) => void;
   maskResetEpoch?: number;
   onDetailRevealChange?: (hasRevealed: boolean) => void;
+  accountLinks?: AccountLink[];
 }
 
 function formatAxisTick(timeMs: number, isBurstMode: boolean): string {
@@ -81,15 +83,28 @@ export function CaseScreen({
   onToggleReleaseMessage,
   maskResetEpoch = 0,
   onDetailRevealChange,
+  accountLinks = [],
 }: CaseScreenProps) {
   const [draftNote, setDraftNote] = useState(incident.userNote);
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
   const [timelineMode, setTimelineMode] = useState<'full' | 'burst'>('full');
   const [activeBurstIndex, setActiveBurstIndex] = useState(0);
+  const [revealedLinkKeys, setRevealedLinkKeys] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [confirmingLinkKey, setConfirmingLinkKey] = useState<string | null>(
+    null
+  );
 
   useEffect(() => {
     setDraftNote(incident.userNote);
   }, [incident.userNote]);
+
+  // Re-hide any revealed shared-phrase evidence on Quick hide or auto-lock.
+  useEffect(() => {
+    setRevealedLinkKeys(new Set());
+    setConfirmingLinkKey(null);
+  }, [maskResetEpoch]);
 
   const accountById = useMemo(
     () => new Map(accounts.map((acc) => [acc.id, acc])),
@@ -885,6 +900,143 @@ export function CaseScreen({
                   </ul>
                 )}
               </div>
+
+              {accountLinks.length > 0 && (
+                <div
+                  className="case-detail-block"
+                  aria-label="What connects them"
+                >
+                  <h3>What connects them (Leads only)</h3>
+                  <p className="thread-subline mb-2">
+                    Leads only, not proof that separate accounts belong to the
+                    same person or are coordinated.
+                  </p>
+                  <ul className="case-plain-list">
+                    {accountLinks.map((link) => {
+                      const accA = accountById.get(link.accountIds[0]);
+                      const accB = accountById.get(link.accountIds[1]);
+                      const labelA = accA
+                        ? `${accA.displayName} (${accA.handle})`
+                        : link.accountIds[0];
+                      const labelB = accB
+                        ? `${accB.displayName} (${accB.handle})`
+                        : link.accountIds[1];
+                      const strengthLabel =
+                        link.strength === 'strong'
+                          ? 'Strong lead'
+                          : link.strength === 'moderate'
+                            ? 'Moderate lead'
+                            : 'Weak lead';
+                      return (
+                        <li key={link.id}>
+                          <div style={{ fontWeight: 700 }}>
+                            {labelA} · {labelB} — {strengthLabel}
+                            {link.isSimulated
+                              ? ' (includes Simulated placeholder)'
+                              : ''}
+                          </div>
+                          <ul className="thread-subline mt-1">
+                            {link.reasons.map((reason, idx) => {
+                              const reasonKey = `${link.id}-${reason.type}-${idx}`;
+                              const isRevealed =
+                                revealedLinkKeys.has(reasonKey);
+                              const isConfirming =
+                                confirmingLinkKey === reasonKey;
+
+                              if (reason.isHidden && reason.hiddenDetail) {
+                                return (
+                                  <li key={reasonKey}>
+                                    <div>
+                                      {reason.label}:{' '}
+                                      {isRevealed ? (
+                                        <>
+                                          <MaskedMessageText
+                                            text={reason.hiddenDetail}
+                                            resetEpoch={maskResetEpoch}
+                                            onRevealChange={onDetailRevealChange}
+                                          />{' '}
+                                          <button
+                                            type="button"
+                                            className="btn btn-quiet btn-sm"
+                                            onClick={() => {
+                                              setRevealedLinkKeys((prev) => {
+                                                const next = new Set(prev);
+                                                next.delete(reasonKey);
+                                                return next;
+                                              });
+                                            }}
+                                          >
+                                            Hide quote
+                                          </button>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <span>{reason.detail}</span>{' '}
+                                          {!isConfirming ? (
+                                            <button
+                                              type="button"
+                                              className="btn btn-quiet btn-sm"
+                                              onClick={() =>
+                                                setConfirmingLinkKey(reasonKey)
+                                              }
+                                            >
+                                              Show quote
+                                            </button>
+                                          ) : (
+                                            <span
+                                              role="group"
+                                              aria-label="Confirm showing hidden shared phrase"
+                                            >
+                                              <button
+                                                type="button"
+                                                autoFocus
+                                                className="btn btn-primary btn-sm"
+                                                onClick={() =>
+                                                  setConfirmingLinkKey(null)
+                                                }
+                                              >
+                                                Keep hidden
+                                              </button>{' '}
+                                              <button
+                                                type="button"
+                                                className="btn btn-quiet btn-sm"
+                                                onClick={() => {
+                                                  setConfirmingLinkKey(null);
+                                                  setRevealedLinkKeys(
+                                                    (prev) => {
+                                                      const next = new Set(
+                                                        prev
+                                                      );
+                                                      next.add(reasonKey);
+                                                      return next;
+                                                    }
+                                                  );
+                                                }}
+                                              >
+                                                Show message
+                                              </button>
+                                            </span>
+                                          )}
+                                        </>
+                                      )}
+                                    </div>
+                                  </li>
+                                );
+                              }
+
+                              return (
+                                <li key={reasonKey}>
+                                  {reason.label}: {reason.detail}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
 
               <div className="case-detail-block">
                 <h3>Attached media</h3>

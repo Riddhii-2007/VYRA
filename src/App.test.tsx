@@ -374,7 +374,27 @@ describe('VYRA locked intro and restyled screens', () => {
       })
     ).toBeInTheDocument();
     expect(screen.getAllByText('Simulated environment')).toHaveLength(1);
-    expect(screen.queryByText(/What connects them/i)).not.toBeInTheDocument();
+    const linksSection = screen.getByLabelText('What connects them');
+    expect(linksSection).toHaveTextContent(
+      /What connects them \(Leads only\)/i
+    );
+    expect(linksSection).toHaveTextContent(/Leads only, not proof/i);
+    // Hidden shared-phrase quote can be revealed after confirmation
+    const showQuoteButtons = within(linksSection).getAllByRole('button', {
+      name: 'Show quote',
+    });
+    await user.click(showQuoteButtons[0]!);
+    const keepHiddenBtn = within(linksSection).getByRole('button', {
+      name: 'Keep hidden',
+    });
+    expect(keepHiddenBtn).toHaveFocus();
+    await user.click(
+      within(linksSection).getByRole('button', { name: 'Show message' })
+    );
+    expect(linksSection).toHaveTextContent(/Matched phrase:/i);
+    expect(
+      within(linksSection).getByRole('button', { name: 'Hide quote' })
+    ).toBeInTheDocument();
     expect(screen.getByText(/10 saved messages/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Focus on burst' }));

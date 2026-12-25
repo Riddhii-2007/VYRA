@@ -13,6 +13,7 @@ import {
 import type { Account, EvidenceRecord, Incident, Message, ScreenId } from './types/domain';
 import { RuleDetectionClient } from './detection/workerClient';
 import type { MessageDetectionResult } from './detection/types';
+import { computeAccountLinks } from './linking/accountLinker';
 import {
   appendChainEntry,
   hashBytes,
@@ -455,6 +456,17 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
       ),
     [incident, attachedMediaHashes, inboxMessages]
   );
+
+  const accountLinks = useMemo(() => {
+    const savedSet = new Set(incident.messageIds);
+    const savedMessages = inboxMessages.filter((m) => savedSet.has(m.id));
+    return computeAccountLinks(
+      savedMessages,
+      DEMO_MEDIA,
+      detectionResults,
+      releasedMessageIds
+    );
+  }, [incident.messageIds, inboxMessages, detectionResults, releasedMessageIds]);
 
   function handleNavigate(nextView: AppView) {
     planeRef.current?.cancelFlight();
@@ -1477,6 +1489,7 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
               onToggleReleaseMessage={handleToggleReleaseMessage}
               maskResetEpoch={maskResetEpoch}
               onDetailRevealChange={handleDetailRevealChange}
+              accountLinks={accountLinks}
             />
           )}
 
