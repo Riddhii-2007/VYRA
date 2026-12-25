@@ -105,9 +105,18 @@ describe('Stage 7 complaint helper pack', () => {
     );
     expect(pack.platformDraft).not.toMatch(/linked|same person|coordinated attack/i);
     expect(pack.cybercrimeDraft).not.toMatch(/linked|same person|coordinated attack/i);
+    // Outgoing replies use "My reply" instead of "Your reply"
+    expect(pack.platformDraft).toContain('My reply');
+    expect(pack.platformDraft).not.toContain('Your reply');
+    expect(pack.cybercrimeDraft).toContain('My reply');
+    expect(pack.cybercrimeDraft).not.toContain('Your reply');
+    // Removed sentence from cybercrime draft
+    expect(pack.cybercrimeDraft).not.toContain(
+      'Any private details remain masked unless I choose to include them myself.'
+    );
   });
 
-  it('scrubs unmasked private details and held text on lock while preserving other user edits', () => {
+  it('scrubs only private details from saved messages and held text on lock, keeping user-typed contact details', () => {
     const detectionMap = new Map(
       analyzeMessagesWithRules(DEMO_MESSAGES).map((r) => [r.messageId, r])
     );
@@ -115,18 +124,22 @@ describe('Stage 7 complaint helper pack', () => {
     const edited = [
       'My custom opening note.',
       `Quoted: ${heldMsg.text}`,
-      'Typed phone: 987-654-3210 and IFSC ABCD0123456.',
+      'From message: Aadhaar 2345 6789 0123 and IFSC ABCD0123456.',
+      'My own callback number I typed: 912-345-6789.',
       'My custom closing line.',
     ].join('\n');
 
     const scrubbed = scrubDraftOnLock(edited, DEMO_MESSAGES, detectionMap);
     expect(scrubbed).toContain('My custom opening note.');
     expect(scrubbed).toContain('My custom closing line.');
+    // User-typed contact number MUST survive auto-lock / Quick hide
+    expect(scrubbed).toContain('912-345-6789');
+    // Held message text and saved-message private details MUST be scrubbed
     expect(scrubbed).not.toContain(heldMsg.text);
     expect(scrubbed).toContain(HELD_MESSAGE_PLACEHOLDER);
-    expect(scrubbed).not.toContain('987-654-3210');
+    expect(scrubbed).not.toContain('2345 6789 0123');
     expect(scrubbed).not.toContain('ABCD0123456');
-    expect(scrubbed).toContain('[phone hidden]');
+    expect(scrubbed).toContain('[Aadhaar hidden]');
     expect(scrubbed).toContain('[bank detail hidden]');
   });
 });

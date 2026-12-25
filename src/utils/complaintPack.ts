@@ -1,4 +1,7 @@
-import { maskPrivateDetails } from '../detection/privateDetails';
+import {
+  findPrivateDetails,
+  maskPrivateDetails,
+} from '../detection/privateDetails';
 import {
   ACTION_LABELS,
   CATEGORY_LABELS,
@@ -62,7 +65,7 @@ function buildAccountLabels(
 
   for (const msg of sortedMessages) {
     if (msg.direction === 'outgoing') {
-      labels.set(msg.accountId, 'Your reply');
+      labels.set(msg.accountId, 'My reply');
       continue;
     }
     if (labels.has(msg.accountId)) {
@@ -224,7 +227,6 @@ export function buildComplaintPack(
     incident.isSimulated
       ? 'Note: This draft currently contains fictional demo data (Simulated environment).'
       : '',
-    'Any private details remain masked unless I choose to include them myself.',
     '',
     'Chronological log:',
     timelineText,
@@ -245,8 +247,9 @@ export function buildComplaintPack(
 }
 
 /**
- * Scrubs any unmasked private details and any held message text from an
- * already-edited draft while preserving all of the user's other edits.
+ * Scrubs held message text and private details that came from saved messages
+ * out of an edited draft on auto-lock or Quick hide, while preserving the
+ * user's own edits (including phone numbers or contact details she typed).
  */
 export function scrubDraftOnLock(
   draft: string,
@@ -277,5 +280,26 @@ export function scrubDraftOnLock(
     }
   }
 
-  return maskPrivateDetails(scrubbed);
+  // Collect ONLY private-detail literals originating in saved messages.
+  const messageSecrets = new Map<string, string>();
+  for (const msg of allMessages) {
+    const spans = findPrivateDetails(msg.text);
+    for (const span of spans) {
+      const literal = msg.text.slice(span.start, span.end);
+      if (literal.length > 0) {
+        messageSecrets.set(literal, span.mask);
+      }
+    }
+  }
+
+  const orderedSecrets = Array.from(messageSecrets.entries()).sort(
+    ([a], [b]) => b.length - a.length
+  );
+  for (const [literal, mask] of orderedSecrets) {
+    if (scrubbed.includes(literal)) {
+      scrubbed = scrubbed.split(literal).join(mask);
+    }
+  }
+
+  return scrubbed;
 }

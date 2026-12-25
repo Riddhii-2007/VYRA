@@ -503,7 +503,10 @@ describe('VYRA locked intro and restyled screens', () => {
       expect((updatedBox as HTMLTextAreaElement).value).toContain(
         'We know where your morning bus stops.'
       );
-      await user.type(updatedBox, '\nKeep this note. Phone 987-654-3210.');
+      await user.type(
+        updatedBox,
+        '\nMy own contact: 912-345-6789. Saved IFSC: ABCD0123456.'
+      );
 
       // Trigger auto-lock via visibilitychange
       fakeNow += 240_000;
@@ -520,30 +523,32 @@ describe('VYRA locked intro and restyled screens', () => {
       const scrubbedVal = (
         screen.getByLabelText('Platform complaint draft') as HTMLTextAreaElement
       ).value;
-      expect(scrubbedVal).toContain('Keep this note.');
+      // User-typed contact number stays; held text and saved-message IFSC are scrubbed
+      expect(scrubbedVal).toContain('My own contact: 912-345-6789.');
       expect(scrubbedVal).not.toContain(
         'We know where your morning bus stops.'
       );
-      expect(scrubbedVal).not.toContain('987-654-3210');
-      expect(scrubbedVal).toContain('[phone hidden]');
+      expect(scrubbedVal).not.toContain('ABCD0123456');
+      expect(scrubbedVal).toContain('[bank detail hidden]');
 
-      // Also verify Quick hide turns both options off and scrubs drafts
+      // Also verify Quick hide turns both options off and scrubs saved-message details only
       await user.click(
         screen.getByLabelText(/Include unmasked private details/i)
       );
       await user.type(
         screen.getByLabelText('Platform complaint draft'),
-        '\nQuick hide phone 987-654-3210.'
+        '\nQuick hide saved PAN: ABCDE1234F. Own callback: 912-345-6789.'
       );
       await user.click(screen.getByRole('button', { name: 'Quick hide' }));
       await user.click(screen.getByRole('button', { name: 'Return' }));
       expect(
         screen.getByLabelText(/Include unmasked private details/i)
       ).not.toBeChecked();
-      expect(
-        (screen.getByLabelText('Platform complaint draft') as HTMLTextAreaElement)
-          .value
-      ).not.toContain('987-654-3210');
+      const afterQuickHide = (
+        screen.getByLabelText('Platform complaint draft') as HTMLTextAreaElement
+      ).value;
+      expect(afterQuickHide).not.toContain('ABCDE1234F');
+      expect(afterQuickHide).toContain('912-345-6789');
     } finally {
       nowSpy.mockRestore();
     }
