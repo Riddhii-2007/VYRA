@@ -3,12 +3,11 @@
 .inbox3d-list {
   list-style: none;
   margin: 0;
-  padding: 6px 0 12px;
+  padding: 8px 0 14px;
   border-top: 0;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  perspective: 900px;
+  gap: 20px;
 }
 
 .inbox3d-item {
@@ -23,13 +22,12 @@
   border-radius: 12px;
   padding: 12px 14px;
   box-shadow: 0 5px 0 var(--line), 0 12px 18px rgba(0, 0, 0, 0.35);
-  transform: perspective(900px) rotateX(4deg);
-  transform-origin: center bottom;
+  transform: skewY(-0.8deg);
   transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
 }
 
 .inbox3d-thread:hover {
-  transform: translateY(-3px) rotateX(0deg);
+  transform: translateY(-3px) skewY(-0.8deg);
   box-shadow: 0 8px 0 var(--line), 0 16px 22px rgba(0, 0, 0, 0.38);
 }
 
@@ -37,7 +35,7 @@
   background: var(--surface);
   border-color: var(--cyan);
   border-left: 4px solid var(--cyan);
-  transform: translateX(4px) translateY(-2px) rotateX(0deg);
+  transform: translateX(4px) translateY(-2px) skewY(-0.8deg);
   box-shadow:
     0 6px 0 var(--line),
     0 0 14px color-mix(in srgb, var(--cyan) 28%, transparent);
@@ -62,9 +60,8 @@
 .inbox3d-message-list {
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  margin-top: 18px;
-  perspective: 1000px;
+  gap: 24px;
+  margin-top: 20px;
 }
 
 .inbox3d-message {
@@ -81,8 +78,7 @@
     4px 4px 0 var(--line),
     5px 5px 0 var(--line),
     14px 18px 26px rgba(0, 0, 0, 0.45);
-  transform: rotateY(4deg) rotateX(2deg);
-  transform-origin: left bottom;
+  transform: skewY(-0.8deg);
   animation: inbox3d-rise 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
   animation-delay: calc(var(--inbox3d-index, 0) * 65ms);
 }
@@ -96,8 +92,7 @@
     2px 2px 0 var(--line),
     3px 3px 0 var(--line),
     8px 10px 18px rgba(0, 0, 0, 0.32);
-  transform: rotateY(-3deg) rotateX(1deg);
-  transform-origin: right bottom;
+  transform: skewY(-0.8deg);
 }
 
 .light .inbox3d-message {
