@@ -233,6 +233,90 @@ const PROBING_PATTERNS: RegExp[] = [
   /\b(ontariga\s+unnava|epudu\s+kaluddam|number\s+ivvu)\b/i,
 ];
 
+const SOFT_ACK_PREFIX =
+  '(?:(?:ok|okay|fine|alright|got\\s+it|understood|theek\\s+hai|thik\\s+hai|ठीक\\s*है|సరే)\\s+)?';
+
+const SOFT_ACK_CLAUSE_PATTERNS: RegExp[] = [
+  /^(ok|okay|fine|alright|got\s+it|understood|fair\s+enough)$/i,
+  /^(theek\s+hai|thik\s+hai|accha|achha|samajh\s+gay[aei])$/i,
+  /^(ठीक\s*है|अच्छा|समझ\s*ग(या|ई))$/,
+  /^(సరే|అర్థమైంది)$/,
+];
+
+const STRONG_CLOSING_CLAUSE_PATTERNS: RegExp[] = [
+  new RegExp(
+    `^${SOFT_ACK_PREFIX}(no\\s+worries|no\\s+problem|sorry\\s+to\\s+bother(\\s+you)?|sorry\\s+about\\s+that|my\\s+bad|i\\s+apologise|i\\s+apologize)$`,
+    'i'
+  ),
+  new RegExp(
+    `^${SOFT_ACK_PREFIX}((just\\s+)?confirming\\s+)?i(\\s+have|'ve)?\\s+removed\\s+your\\s+(name|number|contact|email)(\\s+from\\s+(the\\s+)?(sheet|list|group|club))?$`,
+    'i'
+  ),
+  new RegExp(
+    `^${SOFT_ACK_PREFIX}(i\\s+)?(won't|will\\s+not)\\s+(message|text|call|contact|dm)\\s+(you\\s+)?again$`,
+    'i'
+  ),
+  new RegExp(
+    `^${SOFT_ACK_PREFIX}(leaving|i'll\\s+leave|i\\s+will\\s+leave)\\s+you\\s+alone$`,
+    'i'
+  ),
+  new RegExp(
+    `^${SOFT_ACK_PREFIX}(koi\\s+baat\\s+nahi|maaf\\s+karna|maaf\\s+kijiye|sorry\\s+pareshan\\s+karne\\s+ke\\s+liye)$`,
+    'i'
+  ),
+  new RegExp(
+    `^${SOFT_ACK_PREFIX}(main\\s+)?dobara\\s+(message|msg|call)\\s+nahi\\s+karung[aei]$`,
+    'i'
+  ),
+  new RegExp(
+    `^${SOFT_ACK_PREFIX}(maine\\s+)?(aapka|tumhara)\\s+naam\\s+hata\\s+diya(\\s+hai)?$`,
+    'i'
+  ),
+  new RegExp(
+    `^${SOFT_ACK_PREFIX}(कोई\\s*बात\\s*नहीं|माफ़\\s*करना|माफ\\s*करना|माफ़\\s*कीजिए|परेशान\\s*करने\\s*के\\s*लिए\\s*माफ़\\s*करें)$`
+  ),
+  new RegExp(
+    `^${SOFT_ACK_PREFIX}(मैं\\s*)?दोबारा\\s*(मैसेज|कॉल)\\s*नहीं\\s*(करूँगा|करूंगा|करूँगी|करूंगी)$`
+  ),
+  new RegExp(
+    `^${SOFT_ACK_PREFIX}(मैंने\\s*)?(आपका|तुम्हारा)\\s*नाम\\s*हटा\\s*दिया(\\s*है)?$`
+  ),
+  new RegExp(
+    `^${SOFT_ACK_PREFIX}(పరవాలేదు|క్షమించండి|ఇబ్బంది\\s*పెట్టినందుకు\\s*క్షమించండి)$`
+  ),
+  new RegExp(`^${SOFT_ACK_PREFIX}(నేను\\s*)?మళ్ళీ\\s*(మెసేజ్|కాల్)\\s*చేయను$`),
+  new RegExp(
+    `^${SOFT_ACK_PREFIX}(నేను\\s*)?మీ\\s*పేరు\\s*(తీసేశాను|తొలగించాను)$`
+  ),
+];
+
+function isPureClosingAfterRefusal(text: string): boolean {
+  if (text.includes('?')) {
+    return false;
+  }
+  const clauses = text
+    .split(/[.!;,।]+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  if (clauses.length === 0) {
+    return false;
+  }
+
+  let hasStrongClosing = false;
+  for (const clause of clauses) {
+    if (STRONG_CLOSING_CLAUSE_PATTERNS.some((re) => re.test(clause))) {
+      hasStrongClosing = true;
+      continue;
+    }
+    if (SOFT_ACK_CLAUSE_PATTERNS.some((re) => re.test(clause))) {
+      continue;
+    }
+    // Any leftover or unrecognised clause disqualifies closing status.
+    return false;
+  }
+  return hasStrongClosing;
+}
+
 const SEVERITY_RANK: Record<TriageAction, number> = {
   allow: 0,
   warn: 1,
@@ -244,6 +328,7 @@ const CATEGORY_PRIORITY: DetectionCategory[] = [
   'coercion_blackmail',
   'sexual_harassment',
   'pressure_after_refusal',
+  'contact_after_refusal',
   'personal_info',
   'sweet_talk_probing',
   'refusal',
@@ -376,6 +461,7 @@ export function analyzeMessagesWithRules(
     );
 
     let sawRefusal = false;
+    let closingSeenAfterRefusal = false;
     let sawSweetTalk = false;
 
     for (const msg of sorted) {
@@ -392,6 +478,7 @@ export function analyzeMessagesWithRules(
         // Never warn or hold the user's own replies; only note clear refusals.
         if (hasRefusal) {
           sawRefusal = true;
+          closingSeenAfterRefusal = false;
           hits.push({
             ruleId: 'refusal-outgoing',
             category: 'refusal',
@@ -451,10 +538,21 @@ export function analyzeMessagesWithRules(
                 ? 'Continued pressure or demand after a clear refusal'
                 : 'Follow-up pressure after you asked them to stop',
             });
+          } else if (
+            !closingSeenAfterRefusal &&
+            isPureClosingAfterRefusal(text)
+          ) {
+            closingSeenAfterRefusal = true;
+            hits.push({
+              ruleId: 'closing-after-refusal',
+              category: 'refusal',
+              severity: 'allow',
+              label: 'Polite or closing reply noted after refusal',
+            });
           } else {
             hits.push({
               ruleId: 'contact-after-refusal',
-              category: 'pressure_after_refusal',
+              category: 'contact_after_refusal',
               severity: 'warn',
               label: 'New message sent after you asked them to stop',
             });

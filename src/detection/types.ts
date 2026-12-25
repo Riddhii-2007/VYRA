@@ -8,6 +8,7 @@ export type DetectionCategory =
   | 'personal_info'
   | 'refusal'
   | 'pressure_after_refusal'
+  | 'contact_after_refusal'
   | 'sweet_talk_probing'
   | 'none'
   | 'inconclusive';
@@ -62,6 +63,7 @@ export const CATEGORY_LABELS: Record<DetectionCategory, string> = {
   personal_info: 'Personal information',
   refusal: 'Refusal noted',
   pressure_after_refusal: 'Pressure after refusal',
+  contact_after_refusal: 'Message after refusal',
   sweet_talk_probing: 'Sweet-talk turning into probing',
   none: 'No rule triggered',
   inconclusive: 'Inconclusive',

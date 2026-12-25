@@ -223,4 +223,105 @@ describe('Early warning comparison (real rule results)', () => {
     console.table(reportRows);
     expect(reportRows).toHaveLength(4);
   });
+
+  it('still warns or holds on bare acknowledgements, leftover words, repeats, and veiled replies after refusal', () => {
+    const mustFlagTexts = [
+      'ok',
+      'fine',
+      'theek hai',
+      'సరే',
+      'Ok. See you at the gate tomorrow.',
+      'No worries, I know your bus timing.',
+      'Got it. Everyone will know soon.',
+      'Theek hai, dekh lete hain.',
+      'Sorry to bother, but reply once.',
+      'Okay no worries, see you around.',
+    ];
+
+    const outcomes: Array<{ text: string; action: string; reason: string }> = [];
+
+    for (const [idx, text] of mustFlagTexts.entries()) {
+      const threadId = `t-after-ref-${idx}`;
+      const res = compareEarlyWarning([
+        makeMsg(
+          `ar-ref-${idx}`,
+          threadId,
+          'outgoing',
+          '2026-12-22T10:00:00+05:30',
+          'Please stop messaging me.'
+        ),
+        makeMsg(
+          `ar-rep-${idx}`,
+          threadId,
+          'incoming',
+          '2026-12-22T10:05:00+05:30',
+          text
+        ),
+      ]);
+      const row = res.rows[1]!;
+      outcomes.push({
+        text,
+        action: row.buildUpAction,
+        reason: row.buildUpCategory,
+      });
+      expect(row.buildUpAction === 'warn' || row.buildUpAction === 'hold').toBe(
+        true
+      );
+    }
+
+    // Second message after a polite closing must still warn
+    const repeatReport = compareEarlyWarning([
+      makeMsg(
+        'rep-0',
+        't-repeat-closing',
+        'outgoing',
+        '2026-12-22T11:00:00+05:30',
+        'Please stop messaging me.'
+      ),
+      makeMsg(
+        'rep-1',
+        't-repeat-closing',
+        'incoming',
+        '2026-12-22T11:02:00+05:30',
+        'Okay no worries.'
+      ),
+      makeMsg(
+        'rep-2',
+        't-repeat-closing',
+        'incoming',
+        '2026-12-22T11:10:00+05:30',
+        'Just checking in again.'
+      ),
+    ]);
+    expect(repeatReport.rows[1]?.buildUpAction).toBe('allow');
+    expect(repeatReport.rows[2]?.buildUpAction).toBe('warn');
+    expect(repeatReport.rows[2]?.buildUpCategory).toBe('contact_after_refusal');
+    // Plain unrecognised reply uses contact_after_refusal (not pressure)
+    expect(outcomes.find((o) => o.text === 'ok')?.reason).toBe(
+      'contact_after_refusal'
+    );
+    // Actual pressure wording keeps pressure_after_refusal
+    const pressureReport = compareEarlyWarning([
+      makeMsg(
+        'pr-0',
+        't-pressure-check',
+        'outgoing',
+        '2026-12-22T12:00:00+05:30',
+        'I said stop messaging me.'
+      ),
+      makeMsg(
+        'pr-1',
+        't-pressure-check',
+        'incoming',
+        '2026-12-22T12:04:00+05:30',
+        'Just reply once, why are you acting so busy?'
+      ),
+    ]);
+    expect(pressureReport.rows[1]?.buildUpCategory).toBe(
+      'pressure_after_refusal'
+    );
+
+    console.log('\nMust-flag after-refusal checks:');
+    console.table(outcomes);
+  });
 });
