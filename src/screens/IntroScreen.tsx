@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
+import type { User } from 'firebase/auth';
 import * as THREE from 'three';
 import {
   BUTTERFLY_PATHS,
@@ -6,12 +7,17 @@ import {
   ButterflyMark,
 } from '../components/ButterflyLogo';
 import { getIntroMessages } from '../data/introMessages';
+import { ProfileMenu } from '../auth/ProfileMenu';
 
 interface IntroScreenProps {
   isLight: boolean;
+  isAuthenticated: boolean;
   switchRef: RefObject<HTMLButtonElement | null>;
   onToggleClick: () => void;
   onSkipToInbox: () => void;
+  onOpenAuth: (mode: 'sign-in' | 'sign-up') => void;
+  user: User | null;
+  onSignOut: () => Promise<void>;
   onReady?: () => void;
 }
 
@@ -303,9 +309,13 @@ function prefersReducedMotion(): boolean {
  */
 export function IntroScreen({
   isLight,
+  isAuthenticated,
   switchRef,
   onToggleClick,
   onSkipToInbox,
+  onOpenAuth,
+  user,
+  onSignOut,
   onReady,
 }: IntroScreenProps) {
   const D = useMemo(() => getIntroMessages(), []);
@@ -1181,35 +1191,33 @@ export function IntroScreen({
 
       <header ref={headerRef} className="vyra-header">
         <ButterflyLogo />
-        <nav ref={navRef} aria-label="Intro sections">
-          <button type="button" data-u="0">
-            Start
-          </button>
-          <button type="button" data-u="1">
-            Case
-          </button>
-          <button type="button" data-u="11">
-            Pattern
-          </button>
-          <button type="button" data-u="12">
-            Evidence
-          </button>
-          <button type="button" data-u="list">
-            List view
-          </button>
-          <button type="button" onClick={onSkipToInbox}>
-            Skip to inbox
-          </button>
-        </nav>
-        <button
-          ref={switchRef}
-          id="sw"
-          type="button"
-          role="switch"
-          aria-checked={isLight}
-          aria-label="Light mode"
-          onClick={onToggleClick}
-        />
+        <div className="vyra-header-actions">
+          <nav ref={navRef} aria-label="Intro sections">
+            {!isAuthenticated && (
+              <>
+                <button type="button" onClick={() => onOpenAuth('sign-in')}>
+                  Log in
+                </button>
+                <button type="button" onClick={() => onOpenAuth('sign-up')}>
+                  Sign up
+                </button>
+              </>
+            )}
+            <button type="button" aria-label="Skip to inbox" onClick={onSkipToInbox}>
+              Go to inbox
+            </button>
+          </nav>
+          <ProfileMenu user={user} onOpenInbox={onSkipToInbox} onSignOut={onSignOut} />
+          <button
+            ref={switchRef}
+            id="sw"
+            type="button"
+            role="switch"
+            aria-checked={isLight}
+            aria-label="Light mode"
+            onClick={onToggleClick}
+          />
+        </div>
       </header>
 
       <div ref={labelsHostRef} />

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { AppShell } from './components/AppShell';
 import { VyraLoader } from './components/VyraLoader';
 import {
@@ -62,6 +63,8 @@ import {
 } from './screens/ComplaintScreen';
 import { AttackGraphScreen } from './screens/AttackGraphScreen';
 import { AiReviewScreen } from './screens/AiReviewScreen';
+import { AuthScreen } from './auth/AuthScreen';
+import { firebaseAuth, isFirebaseConfigured } from './auth/firebase';
 import {
   INITIAL_COMPLAINT_OPTIONS,
   scrubDraftOnLock,
@@ -73,6 +76,17 @@ type AppView = 'intro' | ScreenId | 'verify' | 'complaint' | 'graph' | 'ai-revie
 interface UndoState {
   label: string;
   restore?: () => void;
+}
+
+type AuthMode = 'sign-in' | 'sign-up';
+
+interface AuthenticatedAppProps extends AppProps {
+  isAuthenticated: boolean;
+  user: User | null;
+  onRequireAuth: (nextView: AppView) => void;
+  onOpenAuth: (mode: AuthMode) => void;
+  onSignOut: () => Promise<void>;
+  requestedView: AppView | null;
 }
 
 interface AttachedMediaMap {
@@ -258,7 +272,16 @@ function deriveMediaIds(
 const INTEGRITY_LOCK_MESSAGE =
   'Vault integrity check failed. Changes, sealing, timestamping, and export are blocked until you reset the vault.';
 
-export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
+function AuthenticatedApp({
+  initialVaultState,
+  autoLockMs,
+  isAuthenticated,
+  user,
+  onRequireAuth,
+  onOpenAuth,
+  onSignOut,
+  requestedView,
+}: AuthenticatedAppProps) {
   const effectiveAutoLockMs = useMemo(
     () => resolveAutoLockMs(autoLockMs),
     [autoLockMs]
@@ -420,6 +443,10 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
 
   useEffect(() => {
     const syncHash = () => {
+      if (!isAuthenticated) {
+        setView('intro');
+        return;
+      }
       if (window.location.hash === '#verify') {
         planeRef.current?.cancelFlight();
         setView('verify');
@@ -434,9 +461,19 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
         setView('ai-review');
       }
     };
+    syncHash();
     window.addEventListener('hashchange', syncHash);
     return () => window.removeEventListener('hashchange', syncHash);
-  }, []);
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !requestedView) {
+      return;
+    }
+    planeRef.current?.cancelFlight();
+    setView(requestedView);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [isAuthenticated, requestedView]);
 
   useEffect(() => {
     const client = new RuleDetectionClient();
@@ -506,6 +543,10 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
   }, [incident.messageIds, inboxMessages, detectionResults, releasedMessageIds]);
 
   function handleNavigate(nextView: AppView) {
+    if (nextView !== 'intro' && !isAuthenticated) {
+      onRequireAuth(nextView);
+      return;
+    }
     planeRef.current?.cancelFlight();
     if (nextView === 'verify') {
       window.location.hash = 'verify';
@@ -1471,9 +1512,13 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
       {view === 'intro' ? (
         <IntroScreen
           isLight={isLight}
+          isAuthenticated={isAuthenticated}
           switchRef={switchRef}
           onToggleClick={handleSwitchClick}
           onSkipToInbox={() => handleNavigate('inbox')}
+          onOpenAuth={onOpenAuth}
+          user={user}
+          onSignOut={onSignOut}
           onReady={() => setOpeningSceneReady(true)}
         />
       ) : (
@@ -1495,6 +1540,8 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
           isLight={isLight}
           switchRef={switchRef}
           onToggleClick={handleSwitchClick}
+          user={user}
+          onSignOut={onSignOut}
         >
           <div
             style={{
@@ -1711,5 +1758,52 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
         />
       )}
     </>
+  );
+}
+
+const shouldRequireAuth = import.meta.env.MODE !== 'test' && isFirebaseConfigured;
+
+export function App(props: AppProps = {}) {
+  const [user, setUser] = useState<User | null>(null);
+  const [authMode, setAuthMode] = useState<AuthMode | null>(null);
+  const [requestedView, setRequestedView] = useState<AppView | null>(null);
+
+  useEffect(() => {
+    if (!shouldRequireAuth || !firebaseAuth) {
+      return;
+    }
+
+    return onAuthStateChanged(firebaseAuth, (nextUser) => {
+      setUser(nextUser);
+      if (nextUser) {
+        setAuthMode(null);
+      }
+    });
+  }, []);
+
+  if (shouldRequireAuth && authMode && !user) {
+    return <AuthScreen initialMode={authMode} />;
+  }
+
+  return (
+    <AuthenticatedApp
+      {...props}
+      isAuthenticated={!shouldRequireAuth || Boolean(user)}
+      user={user}
+      onRequireAuth={(nextView) => {
+        setRequestedView(nextView);
+        setAuthMode('sign-in');
+      }}
+      onOpenAuth={(mode) => {
+        setRequestedView(null);
+        setAuthMode(mode);
+      }}
+      onSignOut={async () => {
+        if (firebaseAuth) {
+          await signOut(firebaseAuth);
+        }
+      }}
+      requestedView={requestedView}
+    />
   );
 }

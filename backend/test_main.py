@@ -18,9 +18,9 @@ def client() -> TestClient:
     return TestClient(app)
 
 
-def test_exactly_two_endpoints_exist(client: TestClient) -> None:
+def test_expected_endpoints_exist(client: TestClient) -> None:
     paths = {route.path for route in client.app.routes}
-    assert paths == {"/timestamp", "/verify"}
+    assert paths == {"/timestamp", "/verify", "/ai/review"}
 
 
 def test_timestamp_and_verify_round_trip(client: TestClient) -> None:
@@ -140,3 +140,30 @@ def test_rejects_wildcard_cors_and_missing_key(monkeypatch: pytest.MonkeyPatch) 
             private_key_override=ephemeral_key,
             allowed_origins_override=["*"],
         )
+
+
+def test_ai_review_requires_explicit_consent(client: TestClient) -> None:
+    response = client.post(
+        "/ai/review",
+        json={
+            "consent": False,
+            "incidentId": "incident-001",
+            "messageIds": ["msg-001"],
+            "redactedText": "msg-001 | Account A: Please stop contacting me.",
+        },
+    )
+    assert response.status_code == 400
+
+
+def test_ai_review_rejects_untrusted_message_ids(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    response = client.post(
+        "/ai/review",
+        json={
+            "consent": True,
+            "incidentId": "incident-001",
+            "messageIds": ["msg/001"],
+            "redactedText": "msg/001 | Account A: Please stop contacting me.",
+        },
+    )
+    assert response.status_code == 422

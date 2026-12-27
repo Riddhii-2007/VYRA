@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import type { User } from 'firebase/auth';
 import type { ScreenId } from '../types/domain';
 import { ButterflyLogo } from './ButterflyLogo';
+import { ProfileMenu } from '../auth/ProfileMenu';
 
 interface AppShellProps {
   activeScreen: ScreenId;
@@ -12,6 +14,8 @@ interface AppShellProps {
   isLight: boolean;
   switchRef: RefObject<HTMLButtonElement | null>;
   onToggleClick: () => void;
+  user: User | null;
+  onSignOut: () => Promise<void>;
   children: ReactNode;
 }
 
@@ -25,6 +29,8 @@ export function AppShell({
   isLight,
   switchRef,
   onToggleClick,
+  user,
+  onSignOut,
   children,
 }: AppShellProps) {
   const headerRef = useRef<HTMLElement | null>(null);
@@ -60,34 +66,42 @@ export function AppShell({
       <header ref={headerRef} className="vyra-header">
         <ButterflyLogo />
 
-        <nav aria-label="Primary">
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-current={activeScreen === item.id ? 'page' : undefined}
-              onClick={() => onSelectScreen(item.id)}
-            >
-              <span>{item.label}</span>{' '}
-              <span className="nav-count" aria-label={`${item.count} items`}>
-                {item.count}
-              </span>
+        <div className="vyra-header-actions">
+          <nav aria-label="Primary">
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={activeScreen === item.id ? 'page' : undefined}
+                onClick={() => onSelectScreen(item.id)}
+              >
+                <span>{item.label}</span>{' '}
+                <span className="nav-count" aria-label={`${item.count} items`}>
+                  {item.count}
+                </span>
+              </button>
+            ))}
+            <button type="button" onClick={onOpenIntro}>
+              Intro
             </button>
-          ))}
-          <button type="button" onClick={onOpenIntro}>
-            Intro
-          </button>
-        </nav>
+          </nav>
 
-        <button
-          ref={switchRef}
-          id="sw"
-          type="button"
-          role="switch"
-          aria-checked={isLight}
-          aria-label="Light mode"
-          onClick={onToggleClick}
-        />
+          <ProfileMenu
+            user={user}
+            onOpenInbox={() => onSelectScreen('inbox')}
+            onSignOut={onSignOut}
+          />
+
+          <button
+            ref={switchRef}
+            id="sw"
+            type="button"
+            role="switch"
+            aria-checked={isLight}
+            aria-label="Light mode"
+            onClick={onToggleClick}
+          />
+        </div>
       </header>
 
       <main
