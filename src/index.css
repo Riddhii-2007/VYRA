@@ -394,10 +394,16 @@
   padding: var(--space-3);
   cursor: pointer;
   display: block;
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.2s ease,
+    border-left-color 0.2s ease;
 }
 
 .thread-btn:hover {
   background-color: var(--surface);
+  border-left-color: color-mix(in srgb, var(--cyan) 45%, transparent);
+  transform: translateX(3px);
 }
 
 .thread-btn[aria-pressed='true'] {
@@ -1005,6 +1011,14 @@
   border-left: 4px solid var(--cyan);
   border-radius: 14px;
   box-shadow: 0 6px 0 var(--line), 0 18px 28px rgba(0, 0, 0, 0.42);
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.25s ease;
+}
+
+.case-reader:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 9px 0 var(--line), 0 24px 36px rgba(0, 0, 0, 0.46),
+    0 0 22px color-mix(in srgb, var(--cyan) 12%, transparent);
 }
 
 .case-reader-nav {
@@ -1266,6 +1280,14 @@
   border-left: 4px solid var(--cyan);
   border-radius: 14px;
   box-shadow: 0 6px 0 var(--line), 0 18px 28px rgba(0, 0, 0, 0.42);
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.25s ease;
+}
+
+.evidence-drawer:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 9px 0 var(--line), 0 24px 36px rgba(0, 0, 0, 0.46),
+    0 0 22px color-mix(in srgb, var(--cyan) 12%, transparent);
 }
 
 .evidence-dl {
@@ -1302,6 +1324,15 @@
   background-color: var(--surface);
   max-width: 640px;
   box-shadow: 0 5px 0 var(--line), 0 14px 20px rgba(0, 0, 0, 0.3);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    border-left-color 0.24s ease,
+    box-shadow 0.24s ease;
+}
+
+.state-panel:hover {
+  transform: translateY(-2px);
+  border-left-color: var(--cyan);
+  box-shadow: 0 7px 0 var(--line), 0 18px 26px rgba(0, 0, 0, 0.36);
 }
 
 .state-panel-error {

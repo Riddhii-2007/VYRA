@@ -20,6 +20,7 @@ import {
   type TimelineBurst,
 } from '../utils/timeline';
 import { AttachmentCard } from '../components/AttachmentCard';
+import { VyraLoader } from '../components/VyraLoader';
 import { MaskedMessageText } from '../components/MaskedMessageText';
 import { ProtectedMessageGate } from '../components/ProtectedMessageGate';
 import { maskPrivateDetails } from '../detection/privateDetails';
@@ -346,11 +347,11 @@ export function CaseScreen({
       </div>
 
       {loadState === 'loading' && (
-        <div className="state-panel mt-6" role="status" aria-live="polite">
-          <p className="mb-4">Preparing the saved case timeline.</p>
-          <div className="loading-line" style={{ width: '75%' }} />
-          <div className="loading-line" style={{ width: '55%' }} />
-        </div>
+        <VyraLoader
+          variant="inline"
+          label="Preparing the saved case timeline."
+          lines={['75%', '55%']}
+        />
       )}
 
       {loadState === 'error' && (

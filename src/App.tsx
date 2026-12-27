@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppShell } from './components/AppShell';
+import { VyraLoader } from './components/VyraLoader';
 import {
   FlyingPlaneController,
   type FlyingPlaneHandle,
@@ -280,6 +281,10 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
     return 'intro';
   });
   const [isLight, setIsLight] = useState(false);
+  const [showOpeningLoader, setShowOpeningLoader] = useState(
+    () => import.meta.env.MODE !== 'test'
+  );
+  const [openingSceneReady, setOpeningSceneReady] = useState(false);
   const [incident, setIncident] = useState<Incident>(() => DEMO_INCIDENTS[0]!);
   const [inboxViewState, setInboxViewState] = useState<InboxViewState>(
     INITIAL_INBOX_VIEW_STATE
@@ -368,6 +373,20 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
   useEffect(() => {
     document.title = quickHidden ? 'Notes' : 'VYRA';
   }, [quickHidden]);
+
+  useEffect(() => {
+    if (!showOpeningLoader) {
+      return;
+    }
+    if (view !== 'intro') {
+      setOpeningSceneReady(true);
+      return;
+    }
+    const fallback = window.setTimeout(() => {
+      setOpeningSceneReady(true);
+    }, 2200);
+    return () => window.clearTimeout(fallback);
+  }, [showOpeningLoader, view]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('light', isLight);
@@ -1455,6 +1474,7 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
           switchRef={switchRef}
           onToggleClick={handleSwitchClick}
           onSkipToInbox={() => handleNavigate('inbox')}
+          onReady={() => setOpeningSceneReady(true)}
         />
       ) : (
         <AppShell
@@ -1681,6 +1701,15 @@ export function App({ initialVaultState, autoLockMs }: AppProps = {}) {
         switchRef={switchRef}
         mode={view === 'intro' ? 'intro' : 'app'}
       />
+
+      {showOpeningLoader && (
+        <VyraLoader
+          variant="screen"
+          isReady={openingSceneReady}
+          label="Preparing your private space on this device"
+          onExited={() => setShowOpeningLoader(false)}
+        />
+      )}
     </>
   );
 }

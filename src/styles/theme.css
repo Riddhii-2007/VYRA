@@ -32,6 +32,7 @@
   --color-focus: var(--cyan);
 
   /* Typography */
+  --font-wordmark: 'Cormorant Garamond', 'Newsreader', Georgia, serif;
   --font-display: 'Newsreader', Georgia, serif;
   --font-body: 'Atkinson Hyperlegible', 'Noto Sans Telugu', 'Noto Sans Devanagari', Verdana, sans-serif;
   --font-heading: var(--font-display);

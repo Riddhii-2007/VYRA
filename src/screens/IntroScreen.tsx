@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
 import * as THREE from 'three';
-import { ButterflyLogo } from '../components/ButterflyLogo';
+import {
+  BUTTERFLY_PATHS,
+  ButterflyLogo,
+  ButterflyMark,
+} from '../components/ButterflyLogo';
 import { getIntroMessages } from '../data/introMessages';
 
 interface IntroScreenProps {
@@ -8,6 +12,7 @@ interface IntroScreenProps {
   switchRef: RefObject<HTMLButtonElement | null>;
   onToggleClick: () => void;
   onSkipToInbox: () => void;
+  onReady?: () => void;
 }
 
 const SH: Array<Array<[string, number]>> = [
@@ -77,20 +82,184 @@ const SH: Array<Array<[string, number]>> = [
   [['M12 78H58V124H12ZM77 78H123V124H77ZM142 78H188V124H142Z', 0]],
 ];
 
-const W =
-  'M97 188C50 176 8 122 8 28C28 76 50 82 66 102C80 120 94 150 97 188ZM97 188C76 172 58 148 56 112C68 136 84 138 90 150C95 160 97 172 97 188Z';
-const mirror = W.replace(/(-?\d+) (-?\d+)/g, (_, x, y) => 200 - Number(x) + ' ' + y);
-const ALL_SH: Array<Array<[string, number]>> = [
-  ...SH,
-  [
-    [W + mirror, 1],
-    [
-      'M100 86C116 100 110 124 104 140C99 156 102 172 100 192C86 164 84 140 91 122C97 108 100 100 100 86Z',
-      1,
-    ],
-    ['M89 66a14 14 0 1 0 28 0a14 14 0 1 0 -28 0Z', 1],
-  ],
-];
+function drawButterflyTexture(canvas: HTMLCanvasElement, light: boolean) {
+  const x = canvas.getContext('2d');
+  if (!x || typeof Path2D === 'undefined') {
+    return;
+  }
+  const size = canvas.width;
+  x.clearRect(0, 0, size, size);
+
+  const cyan = light ? '#00575E' : '#00FFFF';
+  const wingBase = light
+    ? 'rgba(0, 87, 94, 0.14)'
+    : 'rgba(7, 46, 48, 0.88)';
+  const wingAccent = light
+    ? 'rgba(0, 87, 94, 0.78)'
+    : 'rgba(0, 232, 232, 0.82)';
+  const wingSoft = light
+    ? 'rgba(0, 87, 94, 0.1)'
+    : 'rgba(7, 42, 44, 0.82)';
+  const wingHind = light
+    ? 'rgba(0, 87, 94, 0.34)'
+    : 'rgba(0, 210, 210, 0.38)';
+  const cut = light ? '#BFD3D3' : '#020A0A';
+  const figure = light ? '#082526' : '#F0FFFF';
+
+  // Map 120x100 logo viewBox cleanly into the 1024x1024 texture
+  const scale = (size / 120) * 0.94;
+  const offsetX = (size - 120 * scale) / 2;
+  const offsetY = (size - 100 * scale) / 2;
+
+  x.save();
+  x.translate(offsetX, offsetY);
+  x.scale(scale, scale);
+  x.lineJoin = 'round';
+  x.lineCap = 'round';
+
+  for (const m of [0, 1]) {
+    x.save();
+    if (m) {
+      x.translate(120, 0);
+      x.scale(-1, 1);
+    }
+
+    // Hindwing
+    x.save();
+    x.shadowColor = light ? 'transparent' : cyan;
+    x.shadowBlur = light ? 0 : 22;
+    x.fillStyle = wingSoft;
+    x.fill(new Path2D(BUTTERFLY_PATHS.hindOuter));
+    x.restore();
+
+    x.strokeStyle = cyan;
+    x.lineWidth = 1.25;
+    x.stroke(new Path2D(BUTTERFLY_PATHS.hindOuter));
+
+    x.fillStyle = wingHind;
+    x.fill(new Path2D(BUTTERFLY_PATHS.hindInner));
+
+    x.strokeStyle = cyan;
+    x.lineWidth = 0.95;
+    x.globalAlpha = 0.78;
+    x.stroke(new Path2D(BUTTERFLY_PATHS.hindVein1));
+    x.stroke(new Path2D(BUTTERFLY_PATHS.hindVein2));
+    x.globalAlpha = 1;
+
+    x.beginPath();
+    x.arc(
+      BUTTERFLY_PATHS.hindEye.cx,
+      BUTTERFLY_PATHS.hindEye.cy,
+      BUTTERFLY_PATHS.hindEye.r,
+      0,
+      Math.PI * 2
+    );
+    x.fillStyle = cut;
+    x.fill();
+    x.strokeStyle = cyan;
+    x.lineWidth = 0.85;
+    x.stroke();
+
+    // Forewing
+    x.save();
+    x.shadowColor = light ? 'transparent' : cyan;
+    x.shadowBlur = light ? 0 : 28;
+    x.fillStyle = wingBase;
+    x.fill(new Path2D(BUTTERFLY_PATHS.foreOuter));
+    x.restore();
+
+    x.fillStyle = wingAccent;
+    x.fill(new Path2D(BUTTERFLY_PATHS.foreInner));
+
+    x.strokeStyle = cut;
+    x.lineWidth = 1.15;
+    x.stroke(new Path2D(BUTTERFLY_PATHS.foreVeinTop));
+    x.stroke(new Path2D(BUTTERFLY_PATHS.foreVeinMain));
+    x.stroke(new Path2D(BUTTERFLY_PATHS.foreVeinMid));
+    x.stroke(new Path2D(BUTTERFLY_PATHS.foreVeinLow));
+
+    x.strokeStyle = cyan;
+    x.lineWidth = 1.35;
+    x.stroke(new Path2D(BUTTERFLY_PATHS.foreOuter));
+
+    x.restore();
+  }
+
+  // Central sculpted human figure
+  x.save();
+  x.shadowColor = light ? 'transparent' : '#F0FFFF';
+  x.shadowBlur = light ? 0 : 20;
+  x.fillStyle = figure;
+  x.fill(new Path2D(BUTTERFLY_PATHS.figureBody));
+  x.beginPath();
+  x.arc(
+    BUTTERFLY_PATHS.head.cx,
+    BUTTERFLY_PATHS.head.cy,
+    BUTTERFLY_PATHS.head.r,
+    0,
+    Math.PI * 2
+  );
+  x.fill();
+  x.restore();
+
+  x.strokeStyle = cut;
+  x.lineWidth = 1.2;
+  x.stroke(new Path2D(BUTTERFLY_PATHS.figureCollar));
+
+  x.restore();
+}
+
+function sampleButterflyParticles(): Array<[number, number, boolean]> {
+  const c = document.createElement('canvas');
+  c.width = c.height = 200;
+  const x = c.getContext('2d');
+  if (!x || typeof Path2D === 'undefined') {
+    return [[100, 100, false]];
+  }
+  const scale = (200 / 120) * 0.94;
+  const offsetX = (200 - 120 * scale) / 2;
+  const offsetY = (200 - 100 * scale) / 2;
+
+  x.save();
+  x.translate(offsetX, offsetY);
+  x.scale(scale, scale);
+  x.fillStyle = '#00ffff';
+  for (const m of [0, 1]) {
+    x.save();
+    if (m) {
+      x.translate(120, 0);
+      x.scale(-1, 1);
+    }
+    x.fill(new Path2D(BUTTERFLY_PATHS.foreOuter));
+    x.fill(new Path2D(BUTTERFLY_PATHS.hindOuter));
+    x.restore();
+  }
+  x.fillStyle = '#ffffff';
+  x.fill(new Path2D(BUTTERFLY_PATHS.figureBody));
+  x.beginPath();
+  x.arc(
+    BUTTERFLY_PATHS.head.cx,
+    BUTTERFLY_PATHS.head.cy,
+    BUTTERFLY_PATHS.head.r,
+    0,
+    Math.PI * 2
+  );
+  x.fill();
+  x.restore();
+
+  const data = x.getImageData(0, 0, 200, 200).data;
+  const out: Array<[number, number, boolean]> = [];
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3]! > 128) {
+      const q = i / 4;
+      // Red channel distinguishes pure white figure (#ffffff) from cyan wings (#00ffff)
+      out.push([q % 200, (q / 200) | 0, data[i]! > 200]);
+    }
+  }
+  return out.length > 0 ? out : [[100, 100, false]];
+}
+
+const ALL_SH: Array<Array<[string, number]>> = [...SH, []];
 
 const TY: Array<[string, string]> = [
   ['Threat or blackmail', '#FF8272'],
@@ -137,8 +306,11 @@ export function IntroScreen({
   switchRef,
   onToggleClick,
   onSkipToInbox,
+  onReady,
 }: IntroScreenProps) {
   const D = useMemo(() => getIntroMessages(), []);
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -147,6 +319,12 @@ export function IntroScreen({
   const trackRef = useRef<HTMLDivElement | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
   const capRef = useRef<HTMLElement | null>(null);
+  const capSectionRef = useRef<HTMLSpanElement | null>(null);
+  const capStepRef = useRef<HTMLSpanElement | null>(null);
+  const capWatermarkRef = useRef<HTMLSpanElement | null>(null);
+  const capPrevRef = useRef<HTMLButtonElement | null>(null);
+  const capNextRef = useRef<HTMLButtonElement | null>(null);
+  const scrollHintRef = useRef<HTMLDivElement | null>(null);
   const hRef = useRef<HTMLHeadingElement | null>(null);
   const sRef = useRef<HTMLParagraphElement | null>(null);
   const tagRef = useRef<HTMLParagraphElement | null>(null);
@@ -224,11 +402,56 @@ export function IntroScreen({
       u = Math.max(0, Math.min(END, (window.scrollY / getMax()) * END));
       bar.style.width = `${(u / END) * 100}%`;
       cap.hidden = window.scrollY > getMax() + window.innerHeight * 0.4;
+      if (scrollHintRef.current) {
+        scrollHintRef.current.dataset.hidden =
+          window.scrollY > 40 || cap.hidden ? 'true' : 'false';
+      }
       updateActiveTab(shown < 0 ? 0 : shown);
+    };
+
+    const goToStep = (step: number) => {
+      const clamped = Math.max(0, Math.min(END, step));
+      window.scrollTo({
+        top: (clamped / END) * getMax(),
+        behavior: still ? 'auto' : 'smooth',
+      });
+    };
+
+    const animateCaptionText = () => {
+      if (still || typeof cap.animate !== 'function') {
+        return;
+      }
+      [hEl, sEl, tagEl].forEach((el) => {
+        el.getAnimations().forEach((anim) => anim.cancel());
+      });
+      hEl.animate(
+        [
+          { opacity: 0.35, transform: 'translateY(6px)' },
+          { opacity: 1, transform: 'translateY(0)' },
+        ],
+        { duration: 280, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+      );
+      sEl.animate(
+        [
+          { opacity: 0.4, transform: 'translateY(5px)' },
+          { opacity: 1, transform: 'translateY(0)' },
+        ],
+        { duration: 300, delay: 30, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'backwards' }
+      );
+      if (tagEl.textContent) {
+        tagEl.animate(
+          [
+            { opacity: 0.25, transform: 'translateY(4px)' },
+            { opacity: 1, transform: 'translateY(0)' },
+          ],
+          { duration: 260, delay: 50, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'backwards' }
+        );
+      }
     };
 
     const caption = (k: number) => {
       if (k === shown) return;
+      const isInitial = shown < 0;
       shown = k;
       keyEl.hidden = k !== 12;
       const i = k - 1;
@@ -250,12 +473,74 @@ export function IntroScreen({
             'Tap a number to read it. Not sealed or verified yet.',
             'Your records stay with you.',
           ][k ? k - 10 : 0] ?? '';
+      const accent = m ? TY[KIND[i]!]![1] : '';
       tagEl.textContent = m
         ? `${TY[KIND[i]!]![0]} · ${d!.who}`
         : '';
-      tagEl.style.color = m ? TY[KIND[i]!]![1] : '';
+      tagEl.style.color = accent;
+      cap.style.setProperty('--cap-accent', accent || 'var(--cyan)');
+      cap.dataset.beat =
+        k < 1 ? 'overview' : k <= 10 ? 'message' : k === 11 ? 'pattern' : k === 12 ? 'evidence' : 'choice';
+      if (capSectionRef.current) {
+        capSectionRef.current.textContent =
+          k < 1
+            ? 'Overview'
+            : k <= 10
+              ? `Message ${k} of 10`
+              : k === 11
+                ? 'Pattern view'
+                : k === 12
+                  ? 'Evidence records'
+                  : 'Your choice';
+      }
+      if (capStepRef.current) {
+        capStepRef.current.textContent = `${String(k + 1).padStart(2, '0')} / ${String(END + 1).padStart(2, '0')}`;
+      }
+      if (capWatermarkRef.current) {
+        capWatermarkRef.current.textContent = String(k + 1).padStart(2, '0');
+      }
+      if (capPrevRef.current) {
+        capPrevRef.current.disabled = k <= 0;
+      }
+      if (capNextRef.current) {
+        capNextRef.current.disabled = k >= END;
+      }
       updateActiveTab(k);
+      if (!isInitial) {
+        animateCaptionText();
+      }
     };
+
+    const onPrevClick = () => goToStep(Math.max(0, (shown < 0 ? 0 : shown) - 1));
+    const onNextClick = () => goToStep(Math.min(END, (shown < 0 ? 0 : shown) + 1));
+    const prevBtn = capPrevRef.current;
+    const nextBtn = capNextRef.current;
+    prevBtn?.addEventListener('click', onPrevClick);
+    nextBtn?.addEventListener('click', onNextClick);
+
+    const onCapPointerMove = (e: PointerEvent) => {
+      if (still || e.pointerType !== 'mouse') {
+        return;
+      }
+      const rect = cap.getBoundingClientRect();
+      if (!rect.width || !rect.height) {
+        return;
+      }
+      const px = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const py = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+      cap.style.setProperty('--mx', `${(px * 100).toFixed(1)}%`);
+      cap.style.setProperty('--my', `${(py * 100).toFixed(1)}%`);
+      cap.style.setProperty('--tilt-x', `${((0.5 - py) * 4.5).toFixed(2)}deg`);
+      cap.style.setProperty('--tilt-y', `${((px - 0.5) * 4.5).toFixed(2)}deg`);
+      cap.dataset.hovered = 'true';
+    };
+    const onCapPointerLeave = () => {
+      cap.style.setProperty('--tilt-x', '0deg');
+      cap.style.setProperty('--tilt-y', '0deg');
+      cap.dataset.hovered = 'false';
+    };
+    cap.addEventListener('pointermove', onCapPointerMove);
+    cap.addEventListener('pointerleave', onCapPointerLeave);
 
     window.scrollTo({ top: 0, behavior: 'auto' });
     caption(0);
@@ -291,7 +576,7 @@ export function IntroScreen({
 
     let R: THREE.WebGLRenderer;
     try {
-      R = new THREE.WebGLRenderer({ antialias: true });
+      R = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     } catch {
       return () => {
         window.removeEventListener('scroll', onScroll);
@@ -300,15 +585,113 @@ export function IntroScreen({
     }
 
     R.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    R.setClearColor(isLightRef.current ? 0xbfd3d3 : 0x020a0a);
+    R.setClearColor(0x000000, 0);
     R.domElement.className = 'vyra-intro-canvas';
     canvasHost.append(R.domElement);
 
     const S = new THREE.Scene();
+    const sceneFog = new THREE.FogExp2(
+      isLightRef.current ? 0xbfd3d3 : 0x020a0a,
+      0.032
+    );
+    S.fog = sceneFog;
     const C = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
     const G = new THREE.Group();
     S.add(G);
     C.position.z = 16;
+
+    // Real 3D atmospheric wave terrain + upper canopy + depth starfield
+    const bgGroup = new THREE.Group();
+    bgGroup.position.set(-3.2, 0, -11);
+    S.add(bgGroup);
+
+    const floorGeo = new THREE.PlaneGeometry(92, 54, 64, 36);
+    const floorBase = Float32Array.from(
+      (floorGeo.attributes.position as THREE.BufferAttribute).array as Float32Array
+    );
+    const floorWireMat = new THREE.MeshBasicMaterial({
+      color: isLightRef.current ? 0x00575e : 0x00e5e5,
+      wireframe: true,
+      transparent: true,
+      opacity: isLightRef.current ? 0.2 : 0.26,
+      depthWrite: false,
+    });
+    const floorMesh = new THREE.Mesh(floorGeo, floorWireMat);
+    floorMesh.rotation.x = -1.24;
+    floorMesh.position.set(0, -6.2, -3);
+    bgGroup.add(floorMesh);
+
+    const floorNodesMat = new THREE.PointsMaterial({
+      color: isLightRef.current ? 0x00575e : 0x62ffff,
+      size: 0.14,
+      transparent: true,
+      opacity: isLightRef.current ? 0.28 : 0.42,
+      depthWrite: false,
+    });
+    const floorNodes = new THREE.Points(floorGeo, floorNodesMat);
+    floorNodes.rotation.copy(floorMesh.rotation);
+    floorNodes.position.copy(floorMesh.position);
+    bgGroup.add(floorNodes);
+
+    const ceilingGeo = new THREE.PlaneGeometry(88, 42, 42, 22);
+    const ceilingBase = Float32Array.from(
+      (ceilingGeo.attributes.position as THREE.BufferAttribute).array as Float32Array
+    );
+    const ceilingMat = new THREE.MeshBasicMaterial({
+      color: isLightRef.current ? 0x00575e : 0x00b8b8,
+      wireframe: true,
+      transparent: true,
+      opacity: isLightRef.current ? 0.09 : 0.11,
+      depthWrite: false,
+    });
+    const ceilingMesh = new THREE.Mesh(ceilingGeo, ceilingMat);
+    ceilingMesh.rotation.x = 1.28;
+    ceilingMesh.position.set(0, 10.6, -7);
+    bgGroup.add(ceilingMesh);
+
+    const BG_STAR_COUNT = 420;
+    const bgStarPos = new Float32Array(BG_STAR_COUNT * 3);
+    const bgStarSpeed = new Float32Array(BG_STAR_COUNT);
+    for (let i = 0; i < BG_STAR_COUNT; i++) {
+      bgStarPos[i * 3] = (Math.random() - 0.5) * 62;
+      bgStarPos[i * 3 + 1] = (Math.random() - 0.5) * 28;
+      bgStarPos[i * 3 + 2] = -Math.random() * 24 + 4;
+      bgStarSpeed[i] = 0.25 + Math.random() * 0.7;
+    }
+    const bgStarGeo = new THREE.BufferGeometry();
+    bgStarGeo.setAttribute('position', new THREE.BufferAttribute(bgStarPos, 3));
+    const bgStarMat = new THREE.PointsMaterial({
+      color: isLightRef.current ? 0x082526 : 0xbefefe,
+      size: 0.13,
+      transparent: true,
+      opacity: isLightRef.current ? 0.28 : 0.45,
+      depthWrite: false,
+    });
+    const bgStars = new THREE.Points(bgStarGeo, bgStarMat);
+    bgGroup.add(bgStars);
+
+    const animateWave = (
+      geo: THREE.PlaneGeometry,
+      base: Float32Array,
+      timeSec: number,
+      amp: number,
+      freq: number,
+      speed: number
+    ) => {
+      const attr = geo.attributes.position as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      for (let i = 0; i < arr.length; i += 3) {
+        const bx = base[i]!;
+        const by = base[i + 1]!;
+        const wave1 = Math.sin(bx * freq + timeSec * speed) * amp;
+        const wave2 = Math.cos(by * (freq * 1.15) - timeSec * (speed * 0.78)) * (amp * 0.65);
+        const ridge = Math.sin((bx * 0.5 + by) * (freq * 0.65) + timeSec * (speed * 0.55)) * (amp * 0.45);
+        arr[i + 2] = wave1 + wave2 + ridge;
+      }
+      attr.needsUpdate = true;
+    };
+    animateWave(floorGeo, floorBase, 0, 1.55, 0.15, 0.75);
+    animateWave(ceilingGeo, ceilingBase, 0, 1.25, 0.12, -0.5);
 
     const sample = (parts: Array<[string, number]>) => {
       const c = document.createElement('canvas');
@@ -339,9 +722,25 @@ export function IntroScreen({
     };
 
     const scenes = ALL_SH.map((parts, k) => {
-      const pts = sample(parts);
       const pos = new Float32Array(N * 3);
       const col = new Float32Array(N * 3);
+      if (k === 13) {
+        const pts = sampleButterflyParticles();
+        for (let i = 0; i < N; i++) {
+          const p = pts[(Math.random() * pts.length) | 0]!;
+          pos.set(
+            [
+              (p[0] - 100 + Math.random()) / 22,
+              (100 - p[1] + Math.random()) / 22,
+              (Math.random() - 0.5) * (i % 6 ? 0.5 : 1.6),
+            ],
+            i * 3
+          );
+          col.set(p[2] ? [1, 1, 1] : [0.22, 0.96, 0.96], i * 3);
+        }
+        return { pos, col };
+      }
+      const pts = sample(parts);
       const main = new THREE.Color(
         k >= 1 && k <= 10 ? TY[KIND[k - 1]!]![1] : '#00FFFF'
       );
@@ -364,41 +763,7 @@ export function IntroScreen({
 
     const lc = document.createElement('canvas');
     lc.width = lc.height = 1024;
-    {
-      const x = lc.getContext('2d');
-      if (x && typeof Path2D !== 'undefined') {
-        x.scale(5.12, 5.12);
-        x.lineJoin = x.lineCap = 'round';
-        for (const m of [0, 1]) {
-          x.save();
-          if (m) {
-            x.translate(200, 0);
-            x.scale(-1, 1);
-          }
-          for (const d of [
-            'M97 188C36 182 8 106 8 26C22 60 50.5 85.0 64.5 107.0C76.5 121.0 97 172 97 188Z',
-            'M97 188C46 182 18 134 18 54C32 88 55.5 99.0 69.5 121.0C81.5 135.0 97 172 97 188Z',
-            'M97 188C58 182 30 160 30 80C44 114 61.5 112.0 75.5 134.0C87.5 148.0 97 172 97 188Z',
-            'M97 188C72 182 44 184 44 104C58 138 68.5 124.0 82.5 146.0C94.5 160.0 97 172 97 188Z',
-            'M97 188C88 182 60 206 60 126C74 160 76.5 135.0 90.5 157.0C102.5 171.0 97 172 97 188Z',
-          ]) {
-            x.shadowColor = '#00FFFF';
-            x.shadowBlur = 28;
-            x.fillStyle = '#00FFFF';
-            x.fill(new Path2D(d));
-          }
-          x.restore();
-        }
-        x.shadowColor = '#FFFFFF';
-        x.shadowBlur = 36;
-        x.fillStyle = '#fff';
-        x.fill(
-          new Path2D(
-            'M100 86C116 100 110 124 104 140C99 156 102 172 100 192C86 164 84 140 91 122C97 108 100 100 100 86ZM89 66a14 14 0 1 0 28 0a14 14 0 1 0 -28 0Z'
-          )
-        );
-      }
-    }
+    drawButterflyTexture(lc, isLightRef.current);
 
     const lcTex = new THREE.CanvasTexture(lc);
     const solid = new THREE.Mesh(
@@ -411,24 +776,6 @@ export function IntroScreen({
       })
     );
     G.add(solid);
-
-    {
-      const x = document.createElement('canvas').getContext('2d');
-      if (x && typeof Path2D !== 'undefined') {
-        const bodyPath = new Path2D(
-          'M100 86C116 100 110 124 104 140C99 156 102 172 100 192C86 164 84 140 91 122C97 108 100 100 100 86ZM89 66a14 14 0 1 0 28 0a14 14 0 1 0 -28 0Z'
-        );
-        const { pos, col } = scenes[13]!;
-        for (let i = 0; i < N; i++) {
-          const w = x.isPointInPath(
-            bodyPath,
-            pos[i * 3]! * 22 + 100,
-            100 - pos[i * 3 + 1]! * 22
-          );
-          col.set(w ? [1, 1, 1] : [0.25, 1, 1], i * 3);
-        }
-      }
-    }
 
     const boxes = D.map((_, i) => {
       const hue = new THREE.Color(TY[KIND[i]!]![1]);
@@ -542,13 +889,24 @@ export function IntroScreen({
     size();
 
     const applyThemeToScene = (light: boolean) => {
-      R.setClearColor(light ? 0xbfd3d3 : 0x020a0a);
+      R.setClearColor(0x000000, 0);
+      sceneFog.color.set(light ? 0xbfd3d3 : 0x020a0a);
+      floorWireMat.color.set(light ? 0x00575e : 0x00e5e5);
+      floorWireMat.opacity = light ? 0.2 : 0.26;
+      floorNodesMat.color.set(light ? 0x00575e : 0x62ffff);
+      floorNodesMat.opacity = light ? 0.28 : 0.42;
+      ceilingMat.color.set(light ? 0x00575e : 0x00b8b8);
+      ceilingMat.opacity = light ? 0.09 : 0.11;
+      bgStarMat.color.set(light ? 0x082526 : 0xbefefe);
+      bgStarMat.opacity = light ? 0.28 : 0.45;
       cloudMat.color.set(light ? 0x707070 : 0xffffff);
       boxes.forEach((e, i) => {
         (e.material as THREE.LineBasicMaterial).color
           .set(TY[KIND[i]!]![1])
           .multiplyScalar(light ? 0.45 : 1);
       });
+      drawButterflyTexture(lc, light);
+      lcTex.needsUpdate = true;
     };
     rendererThemeRef.current = applyThemeToScene;
     applyThemeToScene(isLightRef.current);
@@ -617,13 +975,14 @@ export function IntroScreen({
       e.setAttribute('aria-label', `Show record ${i + 1}`);
       e.onclick = () => {
         picked = i;
-        if (typeof cap.animate === 'function') {
+        if (!still && typeof cap.animate === 'function') {
+          cap.getAnimations().forEach((anim) => anim.cancel());
           cap.animate(
             [
-              { filter: 'brightness(2.2)', translate: '0 14px' },
-              { filter: 'brightness(1)', translate: '0 0' },
+              { opacity: 0.65, translate: '0 8px' },
+              { opacity: 1, translate: '0 0' },
             ],
-            { duration: 450, easing: 'ease-out' }
+            { duration: 320, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
           );
         }
         hEl.textContent = `Record ${i + 1}`;
@@ -654,6 +1013,7 @@ export function IntroScreen({
     };
 
     let rafId = 0;
+    let signalledReady = false;
     const frame = (now = 0) => {
       rafId = requestAnimationFrame(frame);
       su += (u - su) * (still ? 1 : 0.1);
@@ -711,6 +1071,12 @@ export function IntroScreen({
       const real = clamp((glow - 0.5) / 0.3);
       const light = isLightRef.current;
       (solid.material as THREE.MeshBasicMaterial).opacity = real;
+      if (!still && real > 0.02) {
+        const breathe = 1 + Math.sin(time * 1.15) * 0.018;
+        solid.scale.set(breathe, breathe, 1);
+      } else {
+        solid.scale.set(1, 1, 1);
+      }
       cloudMat.opacity = 1 - real;
       cloud.visible = real < 0.99;
       cloudMat.color.set(light && glow < 0.5 ? 0x707070 : 0xffffff);
@@ -723,9 +1089,33 @@ export function IntroScreen({
         (e.material as THREE.LineBasicMaterial).opacity = near * 0.9;
         e.visible = near > 0.02;
       });
+      if (!still) {
+        animateWave(floorGeo, floorBase, time, 1.55, 0.15, 0.75);
+        animateWave(ceilingGeo, ceilingBase, time, 1.25, 0.12, -0.5);
+        const sArr = (bgStarGeo.attributes.position as THREE.BufferAttribute).array as Float32Array;
+        for (let i = 0; i < BG_STAR_COUNT; i++) {
+          const idx = i * 3;
+          sArr[idx + 1] = sArr[idx + 1]! + bgStarSpeed[i]! * 0.014;
+          if (sArr[idx + 1]! > 14) {
+            sArr[idx + 1] = -14;
+          }
+          sArr[idx] = sArr[idx]! + Math.sin(time * 0.35 + i) * 0.004;
+        }
+        bgStarGeo.attributes.position!.needsUpdate = true;
+        const targetBgX = -3.2 + (mx === 99 ? 0 : -mx * 0.12);
+        const targetBgY = (my === 99 ? 0 : -my * 0.08) + (su / END - 0.5) * 1.4;
+        bgGroup.position.x += (targetBgX - bgGroup.position.x) * 0.04;
+        bgGroup.position.y += (targetBgY - bgGroup.position.y) * 0.04;
+        bgGroup.rotation.y = yaw * 0.25 + Math.sin(time * 0.18) * 0.05;
+      }
+
       G.rotation.x = 0.22 * clamp(1 - Math.abs(k + t - 12));
       G.rotation.y = yaw + (still ? 0 : Math.sin(time * 0.5) * 0.18 * (1 - near));
       R.render(S, C);
+      if (!signalledReady) {
+        signalledReady = true;
+        onReadyRef.current?.();
+      }
       G.position.y = window.innerWidth > 700 ? near * 1.8 : 0;
       faces.forEach((o, i) => {
         const v = (o.box.material as THREE.LineBasicMaterial).opacity;
@@ -744,6 +1134,10 @@ export function IntroScreen({
       window.removeEventListener('resize', size);
       window.removeEventListener('pointerup', onPointerEnd);
       window.removeEventListener('pointercancel', onPointerEnd);
+      prevBtn?.removeEventListener('click', onPrevClick);
+      nextBtn?.removeEventListener('click', onNextClick);
+      cap.removeEventListener('pointermove', onCapPointerMove);
+      cap.removeEventListener('pointerleave', onCapPointerLeave);
       cv.removeEventListener('pointerdown', onPointerDown);
       cv.removeEventListener('pointermove', onPointerMove);
       cv.removeEventListener('pointerleave', onPointerLeave);
@@ -767,6 +1161,13 @@ export function IntroScreen({
         o.numMat.dispose();
       });
       numTextures.forEach((tex) => tex.dispose());
+      floorGeo.dispose();
+      floorWireMat.dispose();
+      floorNodesMat.dispose();
+      ceilingGeo.dispose();
+      ceilingMat.dispose();
+      bgStarGeo.dispose();
+      bgStarMat.dispose();
       R.dispose();
       R.domElement.remove();
     };
@@ -774,6 +1175,7 @@ export function IntroScreen({
 
   return (
     <div ref={rootRef} className="vyra-intro-root">
+      <div className="vyra-ambient-bg" aria-hidden="true" />
       <div ref={canvasHostRef} />
       <div ref={barRef} id="bar" />
 
@@ -814,24 +1216,114 @@ export function IntroScreen({
       <div ref={trackRef} id="track" />
 
       <section ref={capRef} id="cap" aria-live="polite">
+        <span ref={capWatermarkRef} className="cap-watermark" aria-hidden="true">
+          01
+        </span>
+        <div className="cap-head">
+          <div className="cap-meta">
+            <span ref={capSectionRef} className="cap-section">
+              Overview
+            </span>
+            <span ref={capStepRef} className="cap-step" aria-hidden="true">
+              01 / 14
+            </span>
+          </div>
+          <span className="cap-badge" aria-hidden="true">
+            <ButterflyMark width={20} height={16} mode="idle" />
+          </span>
+        </div>
         <h1 ref={hRef} id="h" />
         <p ref={sRef} id="s" />
         <p ref={tagRef} id="tag" />
         <div ref={keyRef} id="key" hidden />
+        <div className="cap-controls">
+          <div className="cap-steppers" role="group" aria-label="Story steps">
+            <button
+              ref={capPrevRef}
+              type="button"
+              className="cap-btn"
+              aria-label="Previous step"
+            >
+              Prev
+            </button>
+            <button
+              ref={capNextRef}
+              type="button"
+              className="cap-btn"
+              aria-label="Next step"
+            >
+              Next
+            </button>
+          </div>
+          <button
+            type="button"
+            className="cap-btn cap-btn-primary"
+            onClick={onSkipToInbox}
+          >
+            Open inbox
+          </button>
+        </div>
         <small>Concept preview. Message labels are simulated, not analysed.</small>
       </section>
 
-      <ol id="list">
-        {D.map((d, i) => (
-          <li key={i}>
-            <small style={{ color: TY[KIND[i]!]![1] }}>
-              {TY[KIND[i]!]![0]} · {d.who}
-            </small>
-            {d.text}
-            {d.img ? ' (image attached)' : ''}
-          </li>
-        ))}
-      </ol>
+      <div
+        ref={scrollHintRef}
+        className="vyra-scroll-hint"
+        data-hidden="false"
+        aria-hidden="true"
+      >
+        <span>Scroll to explore</span>
+        <span className="vyra-scroll-tick" />
+      </div>
+
+      <section id="list-wrap" aria-label="All preview messages">
+        <div className="list-header">
+          <div>
+            <h2>All messages in this preview</h2>
+            <p className="list-subtitle">
+              Ten fictional messages across three accounts, shown in order. Labels are simulated.
+            </p>
+          </div>
+          <div className="list-actions">
+            <button
+              type="button"
+              className="cap-btn"
+              onClick={() => window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })}
+            >
+              Back to top
+            </button>
+            <button
+              type="button"
+              className="cap-btn cap-btn-primary"
+              onClick={onSkipToInbox}
+            >
+              Open inbox
+            </button>
+          </div>
+        </div>
+        <ol id="list">
+          {D.map((d, i) => (
+            <li
+              key={i}
+              style={{
+                borderLeftColor: TY[KIND[i]!]![1],
+                ['--list-accent' as string]: TY[KIND[i]!]![1],
+              }}
+            >
+              <small style={{ color: TY[KIND[i]!]![1] }}>
+                <span className="list-index" aria-hidden="true">
+                  {String(i + 1).padStart(2, '0')}
+                </span>
+                {TY[KIND[i]!]![0]} · {d.who}
+              </small>
+              <span className="list-body">
+                {d.text}
+                {d.img ? ' (image attached)' : ''}
+              </span>
+            </li>
+          ))}
+        </ol>
+      </section>
 
       <div ref={ringRef} id="ring" />
     </div>

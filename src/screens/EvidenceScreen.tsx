@@ -11,6 +11,7 @@ import {
   type SealedEvidenceEntry,
 } from '../crypto/chain-types';
 import { formatFullTime } from '../utils/format';
+import { VyraLoader } from '../components/VyraLoader';
 import { MaskedMessageText } from '../components/MaskedMessageText';
 import { ProtectedMessageGate } from '../components/ProtectedMessageGate';
 import {
@@ -551,11 +552,11 @@ export function EvidenceScreen({
       )}
 
       {loadState === 'loading' && (
-        <div className="state-panel mt-6" role="status" aria-live="polite">
-          <p className="mb-4">Reading evidence record metadata.</p>
-          <div className="loading-line" style={{ width: '80%' }} />
-          <div className="loading-line" style={{ width: '60%' }} />
-        </div>
+        <VyraLoader
+          variant="inline"
+          label="Reading evidence record metadata."
+          lines={['80%', '60%']}
+        />
       )}
 
       {loadState === 'error' && (

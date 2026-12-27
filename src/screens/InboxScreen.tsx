@@ -8,6 +8,7 @@ import {
 } from '../detection/types';
 import { compareEarlyWarning } from '../detection/earlyWarning';
 import { maskPrivateDetails } from '../detection/privateDetails';
+import { VyraLoader } from '../components/VyraLoader';
 import { MaskedMessageText } from '../components/MaskedMessageText';
 import { ProtectedMessageGate } from '../components/ProtectedMessageGate';
 import {
@@ -316,12 +317,11 @@ export function InboxScreen({
       </div>
 
       {loadState === 'loading' && (
-        <div className="state-panel mt-6" role="status" aria-live="polite">
-          <p className="mb-4">Loading local messages from this device.</p>
-          <div className="loading-line" style={{ width: '65%' }} />
-          <div className="loading-line" style={{ width: '90%' }} />
-          <div className="loading-line" style={{ width: '50%' }} />
-        </div>
+        <VyraLoader
+          variant="inline"
+          label="Loading local messages from this device."
+          lines={['65%', '90%', '50%']}
+        />
       )}
 
       {loadState === 'error' && (
