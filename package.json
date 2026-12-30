@@ -12,11 +12,13 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@fontsource/anton": "^6.0.1",
     "@fontsource/atkinson-hyperlegible": "^5.3.1",
     "@fontsource/cormorant-garamond": "^6.0.0",
     "@fontsource/newsreader": "^5.3.1",
     "@fontsource/noto-sans-devanagari": "^5.3.2",
     "@fontsource/noto-sans-telugu": "^5.3.1",
+    "@fontsource/plus-jakarta-sans": "^6.0.1",
     "dexie": "^4.4.7",
     "firebase": "^13.5.1",
     "react": "^19.3.1",

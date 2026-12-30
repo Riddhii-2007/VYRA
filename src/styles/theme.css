@@ -32,6 +32,8 @@
   --color-focus: var(--cyan);
 
   /* Typography */
+  --font-hero: 'Anton', 'Plus Jakarta Sans', sans-serif;
+  --font-sans-display: 'Plus Jakarta Sans', 'Atkinson Hyperlegible', sans-serif;
   --font-wordmark: 'Cormorant Garamond', 'Newsreader', Georgia, serif;
   --font-display: 'Newsreader', Georgia, serif;
   --font-body: 'Atkinson Hyperlegible', 'Noto Sans Telugu', 'Noto Sans Devanagari', Verdana, sans-serif;
