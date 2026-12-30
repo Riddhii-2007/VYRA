@@ -431,7 +431,7 @@
   }
 }
 
-/* Opening editorial loader overlay */
+/* Opening editorial loader overlay with seamless shared-element flight to hero crest */
 .vyra-loader-screen {
   position: fixed;
   inset: 0;
@@ -439,25 +439,71 @@
   display: grid;
   place-items: center;
   padding: 24px;
-  background: var(--bg);
   color: var(--text);
   cursor: pointer;
+}
+
+.vyra-loader-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--bg);
+  transition: opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.vyra-loader-screen.is-exiting {
+  pointer-events: none;
+}
+
+.vyra-loader-screen.is-exiting .vyra-loader-backdrop {
+  opacity: 0;
+}
+
+.vyra-loader-screen.is-exiting:not(.is-flying) .vyra-loader-inner {
+  opacity: 0;
+  transform: translateY(-6px);
   transition: opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1),
     transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.vyra-loader-screen.is-exiting {
-  opacity: 0;
-  transform: translateY(-6px);
-  pointer-events: none;
-}
-
 .vyra-loader-inner {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 14px;
   text-align: center;
+}
+
+.vyra-loader-mark-flight {
+  display: grid;
+  place-items: center;
+  transform-origin: center center;
+  will-change: transform;
+  filter: drop-shadow(0 0 18px color-mix(in srgb, var(--cyan) 22%, transparent));
+}
+
+.vyra-loader-mark-flight svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.vyra-loader-mark-flight.is-docking {
+  filter: drop-shadow(0 0 22px color-mix(in srgb, var(--cyan) 28%, transparent));
+}
+
+.vyra-loader-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  transition: opacity 0.32s ease, transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.vyra-loader-screen.is-flying .vyra-loader-copy {
+  opacity: 0;
+  transform: translateY(10px);
 }
 
 .vyra-loader-wordmark {
@@ -574,6 +620,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .vyra-loader-screen,
+  .vyra-loader-backdrop,
+  .vyra-loader-mark-flight,
+  .vyra-loader-copy,
   .vyra-loader-wordmark,
   .vyra-loader-rule-fill,
   .vyra-loader-label,

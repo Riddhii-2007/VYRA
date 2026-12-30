@@ -98,6 +98,8 @@ export function IntroScreen({
 
   const storyTrackRef = useRef<HTMLDivElement | null>(null);
   const capRef = useRef<HTMLElement | null>(null);
+  const heroRef = useRef<HTMLElement | null>(null);
+  const heroStageRef = useRef<HTMLDivElement | null>(null);
 
   const activeTab =
     HOME_FEATURE_TABS.find((tab) => tab.id === activeTabId) ?? HOME_FEATURE_TABS[0]!;
@@ -153,6 +155,47 @@ export function IntroScreen({
 
   const activeChapterIndex =
     activeStep < 1 ? 0 : activeStep < 11 ? 1 : activeStep === 11 ? 2 : activeStep === 12 ? 3 : 4;
+
+  // Subtle parallax depth lift on hero stage as user scrolls past the fold
+  useEffect(() => {
+    const hero = heroRef.current;
+    const stage = heroStageRef.current;
+    if (!hero || !stage || prefersReducedMotion()) {
+      return;
+    }
+    const onHeroMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
+      const rect = hero.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const nx = (e.clientX - rect.left) / rect.width - 0.5;
+      const ny = (e.clientY - rect.top) / rect.height - 0.5;
+      stage.style.setProperty('--hx', `${(nx * 14).toFixed(2)}px`);
+      stage.style.setProperty('--hy', `${(ny * 10).toFixed(2)}px`);
+      stage.style.setProperty('--h-rx', `${(-ny * 5.5).toFixed(2)}deg`);
+      stage.style.setProperty('--h-ry', `${(nx * 6.5).toFixed(2)}deg`);
+    };
+    const onHeroLeave = () => {
+      stage.style.setProperty('--hx', '0px');
+      stage.style.setProperty('--hy', '0px');
+      stage.style.setProperty('--h-rx', '0deg');
+      stage.style.setProperty('--h-ry', '0deg');
+    };
+    const onHeroScroll = () => {
+      const y = window.scrollY;
+      const ratio = Math.max(0, Math.min(1, y / Math.max(1, window.innerHeight * 0.85)));
+      stage.style.setProperty('--hero-scroll-y', `${(ratio * -48).toFixed(1)}px`);
+      stage.style.setProperty('--hero-scroll-opacity', (1 - ratio * 0.9).toFixed(3));
+    };
+    hero.addEventListener('pointermove', onHeroMove, { passive: true });
+    hero.addEventListener('pointerleave', onHeroLeave);
+    window.addEventListener('scroll', onHeroScroll, { passive: true });
+    onHeroScroll();
+    return () => {
+      hero.removeEventListener('pointermove', onHeroMove);
+      hero.removeEventListener('pointerleave', onHeroLeave);
+      window.removeEventListener('scroll', onHeroScroll);
+    };
+  }, []);
 
   // Scroll listener for progress hairline and pinned 3D story progression
   useEffect(() => {
@@ -382,13 +425,81 @@ export function IntroScreen({
       </div>
 
       <main className="astra-main">
-        {/* 2. Full-bleed curved horizon dome hero (split two-tier H1) */}
-        <section className="astra-hero" aria-labelledby="astra-hero-heading">
-          <div className="astra-hero-stage">
+        {/* 2. Full-bleed curved horizon dome hero with animated engraved emblem */}
+        <section
+          ref={heroRef}
+          className="astra-hero"
+          aria-labelledby="astra-hero-heading"
+        >
+          <div ref={heroStageRef} className="astra-hero-stage">
+            <div className="hero-crest" aria-hidden="true">
+              <span className="hero-axis-rule hero-axis-left" />
+              <div className="hero-emblem-orbit">
+                <svg
+                  className="hero-orbit-svg"
+                  viewBox="0 0 180 180"
+                  fill="none"
+                >
+                  <circle
+                    cx="90"
+                    cy="90"
+                    r="82"
+                    className="hero-orbit-arc"
+                    strokeDasharray="6 8"
+                  />
+                  <circle
+                    cx="90"
+                    cy="90"
+                    r="69"
+                    className="hero-orbit-inner"
+                    strokeDasharray="110 324"
+                  />
+                </svg>
+                <div className="hero-emblem-core" data-hero-logo-target="true">
+                  <ButterflyMark width={132} height={102} mode="draw" />
+                </div>
+              </div>
+              <span className="hero-axis-rule hero-axis-right" />
+            </div>
+
             <h1 id="astra-hero-heading" className="astra-hero-h1">
-              <span className="astra-hero-model">On your device</span>
+              <span className="astra-hero-model">
+                <span className="hero-live-dot" aria-hidden="true" />
+                On your device · Offline ready
+              </span>
               <span className="astra-hero-title">VYRA</span>
             </h1>
+
+            <p className="hero-tagline">
+              Calm, private records when online messages cross the line.
+            </p>
+
+            <div className="hero-cta-row">
+              <button
+                type="button"
+                className="astra-pill-solid"
+                onClick={onSkipToInbox}
+              >
+                Open inbox ↗
+              </button>
+              <button
+                type="button"
+                className="hero-ghost-link"
+                onClick={() => scrollToSection('story')}
+              >
+                Walk through the 3D story ↓
+              </button>
+            </div>
+          </div>
+
+          <div className="hero-trust-strip" aria-label="Core privacy guarantees">
+            <span>Local rule detection</span>
+            <span className="hero-trust-sep" aria-hidden="true" />
+            <span>AES-GCM encrypted vault</span>
+            <span className="hero-trust-sep" aria-hidden="true" />
+            <span>Zero image uploads</span>
+            <span className="hero-trust-sep" aria-hidden="true" />
+            <span>Hash-only timestamping</span>
           </div>
         </section>
 

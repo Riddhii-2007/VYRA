@@ -76,4 +76,56 @@ describe('ButterflyLogo and VyraLoader', () => {
     });
     expect(onExited).toHaveBeenCalledTimes(1);
   });
+
+  it('flies the loader emblem toward the hero logo target when present', () => {
+    vi.useFakeTimers();
+    const onExited = vi.fn();
+    const target = document.createElement('div');
+    target.setAttribute('data-hero-logo-target', 'true');
+    target.getBoundingClientRect = () => ({
+      left: 500,
+      top: 120,
+      width: 132,
+      height: 102,
+      right: 632,
+      bottom: 222,
+      x: 500,
+      y: 120,
+      toJSON: () => ({}),
+    });
+    document.body.appendChild(target);
+
+    const { container } = render(
+      <VyraLoader variant="screen" isReady onExited={onExited} />
+    );
+    const markEl = container.querySelector('.vyra-loader-mark-flight') as HTMLElement;
+    markEl.getBoundingClientRect = () => ({
+      left: 400,
+      top: 300,
+      width: 96,
+      height: 74,
+      right: 496,
+      bottom: 374,
+      x: 400,
+      y: 300,
+      toJSON: () => ({}),
+    });
+
+    act(() => {
+      vi.advanceTimersByTime(950);
+    });
+
+    expect(screen.getByRole('status', { name: 'Loading VYRA' })).toHaveClass(
+      'is-flying'
+    );
+    expect(markEl).toHaveClass('is-docking');
+    expect(document.documentElement.dataset.vyraHeroDocking).toBe('true');
+
+    act(() => {
+      vi.advanceTimersByTime(720);
+    });
+    expect(onExited).toHaveBeenCalledTimes(1);
+    expect(document.documentElement.dataset.vyraHeroDocking).toBeUndefined();
+    target.remove();
+  });
 });
