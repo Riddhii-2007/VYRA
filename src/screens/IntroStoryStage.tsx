@@ -496,13 +496,13 @@ export function HomeAmbientCanvas({ isLight, onReady }: HomeAmbientCanvasProps) 
       camera.position.z += (targetZ - camera.position.z) * 0.05;
       camera.lookAt(0, -0.8 - smoothScroll * 1.1, -12);
 
-      domePoints.rotation.y = time * 0.055 + smoothScroll * 1.2;
+      domePoints.rotation.y = time * 0.055;
       domePoints.rotation.x = Math.sin(time * 0.12) * 0.05;
       domePoints.position.y = -4.8 - smoothScroll * 3.2;
       domeMat.opacity = (isLightRef.current ? 0.56 : 0.94) * (0.08 + 0.92 * heroFade);
 
-      lattice.rotation.y = -time * 0.04 - smoothScroll * 0.9;
-      lattice.rotation.z = time * 0.025;
+      lattice.rotation.y = time * 0.032;
+      lattice.rotation.z = time * 0.018;
       lattice.position.copy(domePoints.position);
       latticeMat.opacity = (isLightRef.current ? 0.1 : 0.11) * (0.08 + 0.92 * heroFade);
 

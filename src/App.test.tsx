@@ -14,7 +14,7 @@ import {
 } from './data/demoData';
 
 async function enterInbox(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: 'Skip to inbox' }));
+  await user.click(screen.getByRole('button', { name: /Enter VYRA/i }));
 }
 
 describe('VYRA locked intro and restyled screens', () => {
@@ -30,7 +30,7 @@ describe('VYRA locked intro and restyled screens', () => {
       screen.getByText('Concept preview. Message labels are simulated, not analysed.')
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: 'Skip to inbox' })
+      screen.getByRole('button', { name: 'Enter VYRA ↗' })
     ).toBeInTheDocument();
     expect(
       screen.getByRole('switch', { name: 'Light mode' })

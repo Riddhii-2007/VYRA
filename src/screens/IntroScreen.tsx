@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import { ButterflyLogo, ButterflyMark } from '../components/ButterflyLogo';
 import { ProfileMenu } from '../auth/ProfileMenu';
 import { HeroShowcase } from './HeroShowcase';
+import { HeroLogo3D } from './HeroLogo3D';
 import { getIntroMessages } from '../data/introMessages';
 import {
   HOME_CAPABILITY_ROWS,
@@ -405,7 +406,7 @@ export function IntroScreen({
             className="astra-pill-solid"
             onClick={onSkipToInbox}
           >
-            Skip to inbox
+            Enter VYRA ↗
           </button>
         </div>
       </header>
@@ -425,43 +426,13 @@ export function IntroScreen({
       </div>
 
       <main className="astra-main">
-        {/* 2. Full-bleed curved horizon dome hero with animated engraved emblem */}
+        {/* 2. Astra-proportioned hero: VYRA on top, giant interactive 3D particle logo below */}
         <section
           ref={heroRef}
           className="astra-hero"
           aria-labelledby="astra-hero-heading"
         >
           <div ref={heroStageRef} className="astra-hero-stage">
-            <div className="hero-crest" aria-hidden="true">
-              <span className="hero-axis-rule hero-axis-left" />
-              <div className="hero-emblem-orbit">
-                <svg
-                  className="hero-orbit-svg"
-                  viewBox="0 0 180 180"
-                  fill="none"
-                >
-                  <circle
-                    cx="90"
-                    cy="90"
-                    r="82"
-                    className="hero-orbit-arc"
-                    strokeDasharray="6 8"
-                  />
-                  <circle
-                    cx="90"
-                    cy="90"
-                    r="69"
-                    className="hero-orbit-inner"
-                    strokeDasharray="110 324"
-                  />
-                </svg>
-                <div className="hero-emblem-core" data-hero-logo-target="true">
-                  <ButterflyMark width={132} height={102} mode="draw" />
-                </div>
-              </div>
-              <span className="hero-axis-rule hero-axis-right" />
-            </div>
-
             <h1 id="astra-hero-heading" className="astra-hero-h1">
               <span className="astra-hero-model">
                 <span className="hero-live-dot" aria-hidden="true" />
@@ -470,9 +441,9 @@ export function IntroScreen({
               <span className="astra-hero-title">VYRA</span>
             </h1>
 
-            <p className="hero-tagline">
-              Calm, private records when online messages cross the line.
-            </p>
+            <div className="hero-logo-3d-wrap">
+              <HeroLogo3D isLight={isLight} />
+            </div>
 
             <div className="hero-cta-row">
               <button

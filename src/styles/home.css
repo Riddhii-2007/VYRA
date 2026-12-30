@@ -182,7 +182,7 @@
   z-index: 2;
 }
 
-/* 2. Full-bleed hero canvas framing animated crest & Anton display title */
+/* 2. Astra-proportioned hero: VYRA on top, giant interactive 3D particle butterfly below */
 .astra-hero {
   position: relative;
   min-height: calc(100vh - 64px);
@@ -190,9 +190,9 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   text-align: center;
-  padding: 28px 24px 86px;
+  padding: 20px 24px 28px;
 }
 
 .astra-hero-stage {
@@ -204,140 +204,53 @@
   --hero-scroll-opacity: 1;
   max-width: 1120px;
   width: 100%;
-  margin: 0 auto;
+  margin: auto auto 20px;
   transform: translateY(var(--hero-scroll-y));
   opacity: var(--hero-scroll-opacity);
   transition: opacity 0.12s linear;
   will-change: transform, opacity;
 }
 
-/* Engraved butterfly crest centerpiece with hairline axis rules */
-.hero-crest {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 24px;
-  margin-bottom: 14px;
-}
-
-.hero-axis-rule {
+.hero-logo-3d-wrap {
   position: relative;
-  flex: 1;
-  max-width: 210px;
-  height: 1px;
-  opacity: 0.72;
+  width: min(780px, 100%);
+  height: clamp(270px, 44vh, 420px);
+  margin: 0 auto 14px;
 }
 
-.hero-axis-left {
-  background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--cyan) 55%, var(--line)) 100%);
-}
-
-.hero-axis-right {
-  background: linear-gradient(270deg, transparent 0%, color-mix(in srgb, var(--cyan) 55%, var(--line)) 100%);
-}
-
-.hero-axis-left::after,
-.hero-axis-right::before {
-  content: '';
-  position: absolute;
-  top: 50%;
-  width: 5px;
-  height: 5px;
-  border: 1px solid var(--cyan);
-  background: var(--bg);
-  transform: translateY(-50%) rotate(45deg);
-}
-
-.hero-axis-left::after {
-  right: 0;
-}
-
-.hero-axis-right::before {
-  left: 0;
-}
-
-.hero-emblem-orbit {
+.hero-logo-3d-host {
   position: relative;
-  width: 176px;
-  height: 176px;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  transform: perspective(700px) translate3d(var(--hx), var(--hy), 0) rotateX(var(--h-rx)) rotateY(var(--h-ry));
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.hero-emblem-orbit::before {
-  content: '';
-  position: absolute;
-  inset: 14px;
-  border-radius: 50%;
-  background: radial-gradient(
-    circle,
-    color-mix(in srgb, var(--cyan) 16%, transparent) 0%,
-    transparent 68%
-  );
-  pointer-events: none;
-}
-
-.hero-orbit-svg {
-  position: absolute;
-  inset: 0;
   width: 100%;
   height: 100%;
+  cursor: grab;
+  touch-action: pan-y;
+}
+
+.hero-logo-3d-host:active {
+  cursor: grabbing;
+}
+
+.hero-logo-3d-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Invisible centered anchor so the opening loader emblem lands in the heart of the 3D butterfly */
+.hero-logo-dock-anchor {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 170px;
+  height: 132px;
+  transform: translate(-50%, -50%);
   pointer-events: none;
 }
 
-.hero-orbit-arc {
-  stroke: color-mix(in srgb, var(--cyan) 32%, var(--line));
-  stroke-width: 1;
-  transform-origin: 90px 90px;
-  animation: hero-orbit-cw 44s linear infinite;
-}
-
-.hero-orbit-inner {
-  stroke: var(--cyan);
-  stroke-width: 1.25;
-  opacity: 0.65;
-  stroke-linecap: round;
-  transform-origin: 90px 90px;
-  animation: hero-orbit-ccw 22s linear infinite;
-}
-
-@keyframes hero-orbit-cw {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes hero-orbit-ccw {
-  to {
-    transform: rotate(-360deg);
-  }
-}
-
-.hero-emblem-core {
-  position: relative;
-  z-index: 1;
-  filter: drop-shadow(0 0 22px color-mix(in srgb, var(--cyan) 28%, transparent));
-  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
-    filter 0.32s ease,
-    opacity 0.14s ease;
-}
-
-/* Keep the hero emblem invisible while the loader emblem flies into its slot */
-html[data-vyra-hero-docking='true'] .hero-emblem-core {
-  opacity: 0;
-}
-
-.hero-emblem-orbit:hover .hero-emblem-core {
-  transform: scale(1.06);
-  filter: drop-shadow(0 0 30px color-mix(in srgb, var(--cyan) 42%, transparent));
-}
-
-.hero-emblem-orbit:hover .vyra-wing-fore,
-.hero-emblem-orbit:hover .vyra-wing-hind {
-  animation-duration: 2.2s;
+/* Fade the 3D particle butterfly softly while the opening loader emblem flies down into it */
+html[data-vyra-hero-docking='true'] .hero-logo-3d-canvas {
+  opacity: 0.18;
+  transition: opacity 0.45s ease;
 }
 
 .astra-hero-h1 {
@@ -387,9 +300,9 @@ html[data-vyra-hero-docking='true'] .hero-emblem-core {
 
 .astra-hero-title {
   position: relative;
-  font: 400 clamp(92px, 16vw, 204px) / 0.88 var(--font-hero);
-  letter-spacing: 0.09em;
-  padding-left: 0.09em;
+  font: 400 clamp(76px, 12vw, 156px) / 0.88 var(--font-hero);
+  letter-spacing: 0.1em;
+  padding-left: 0.1em;
   text-transform: uppercase;
   color: var(--text);
   text-shadow: 0 12px 48px color-mix(in srgb, var(--bg) 86%, transparent);
@@ -399,16 +312,16 @@ html[data-vyra-hero-docking='true'] .hero-emblem-core {
 .astra-hero-title::after {
   content: '';
   display: block;
-  width: 68%;
-  height: 2px;
-  margin: 14px auto 0;
+  width: 62%;
+  height: 1px;
+  margin: 12px auto 0;
   background: linear-gradient(
     90deg,
     transparent 0%,
     var(--cyan) 50%,
     transparent 100%
   );
-  opacity: 0.55;
+  opacity: 0.45;
   transform-origin: center;
   animation: hero-rule-expand 1s cubic-bezier(0.22, 1, 0.36, 1) 0.2s backwards;
 }
@@ -473,11 +386,8 @@ html[data-vyra-hero-docking='true'] .hero-emblem-core {
 }
 
 .hero-trust-strip {
-  position: absolute;
-  left: 50%;
-  bottom: 24px;
-  transform: translateX(-50%);
-  width: min(920px, calc(100% - 48px));
+  position: relative;
+  width: min(920px, 100%);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -499,27 +409,12 @@ html[data-vyra-hero-docking='true'] .hero-emblem-core {
 }
 
 @media (max-width: 720px) {
-  .hero-axis-rule {
-    display: none;
-  }
-
-  .hero-emblem-orbit {
-    width: 138px;
-    height: 138px;
-  }
-
-  .hero-emblem-core svg {
-    width: 102px;
-    height: 80px;
+  .hero-logo-3d-wrap {
+    height: 250px;
   }
 
   .hero-trust-strip {
-    position: relative;
-    left: auto;
-    bottom: auto;
-    transform: none;
-    width: 100%;
-    margin-top: 32px;
+    margin-top: 18px;
   }
 
   .hero-trust-sep {
@@ -528,18 +423,14 @@ html[data-vyra-hero-docking='true'] .hero-emblem-core {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hero-orbit-arc,
-  .hero-orbit-inner,
   .hero-live-dot,
   .astra-hero-title,
   .astra-hero-title::after,
-  .hero-tagline,
   .hero-cta-row {
     animation: none !important;
   }
 
-  .astra-hero-stage,
-  .hero-emblem-orbit {
+  .astra-hero-stage {
     transform: none !important;
     opacity: 1 !important;
   }
