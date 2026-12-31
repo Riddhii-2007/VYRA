@@ -43,6 +43,7 @@ export interface EvidenceVaultProps {
   onExportEncryptedPack: (exportPassphrase: string) => Promise<void>;
   onAttachRealMediaFile: (file: File) => Promise<void>;
   onOpenVerifier: () => void;
+  onOpenDemo?: () => void;
 }
 
 interface EvidenceScreenProps {
@@ -227,13 +228,24 @@ export function EvidenceScreen({
                   ? 'Unlock encrypted evidence vault'
                   : 'Set up encrypted evidence vault'}
             </h3>
-            <button
-              type="button"
-              className="btn btn-quiet btn-sm"
-              onClick={vault.onOpenVerifier}
-            >
-              Open verifier
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {vault.onOpenDemo && (
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-sm"
+                  onClick={vault.onOpenDemo}
+                >
+                  Open demo walkthrough
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-quiet btn-sm"
+                onClick={vault.onOpenVerifier}
+              >
+                Open verifier
+              </button>
+            </div>
           </div>
 
           {!vault.unlocked ? (

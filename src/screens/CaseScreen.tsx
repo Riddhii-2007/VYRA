@@ -51,6 +51,7 @@ interface CaseScreenProps {
   releasedMessageIds?: Set<string>;
   onToggleReleaseMessage?: (messageId: string) => void;
   maskResetEpoch?: number;
+  demoResetEpoch?: number;
   onDetailRevealChange?: (hasRevealed: boolean) => void;
   accountLinks?: AccountLink[];
 }
@@ -86,6 +87,7 @@ export function CaseScreen({
   releasedMessageIds,
   onToggleReleaseMessage,
   maskResetEpoch = 0,
+  demoResetEpoch = 0,
   onDetailRevealChange,
   accountLinks = [],
 }: CaseScreenProps) {
@@ -102,7 +104,7 @@ export function CaseScreen({
 
   useEffect(() => {
     setDraftNote(incident.userNote);
-  }, [incident.userNote]);
+  }, [incident.userNote, demoResetEpoch]);
 
   // Re-hide any revealed shared-phrase evidence on Quick hide or auto-lock.
   useEffect(() => {

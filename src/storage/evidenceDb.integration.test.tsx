@@ -27,7 +27,7 @@ describe('IndexedDB vault integration tests (fake-indexeddb)', () => {
     const { unmount } = render(<App />);
 
     // Enter app -> Evidence -> create encrypted vault
-    await user.click(screen.getByRole('button', { name: 'Skip to inbox' }));
+    await user.click(screen.getByRole('button', { name: 'Enter VYRA ↗' }));
     const nav = screen.getByRole('navigation', { name: 'Primary' });
     await user.click(within(nav).getByRole('button', { name: /Evidence/i }));
 
@@ -64,7 +64,7 @@ describe('IndexedDB vault integration tests (fake-indexeddb)', () => {
     // Simulate full page refresh: unmount, remount, unlock
     unmount();
     render(<App />);
-    await user.click(screen.getByRole('button', { name: 'Skip to inbox' }));
+    await user.click(screen.getByRole('button', { name: 'Enter VYRA ↗' }));
     const nav2 = screen.getByRole('navigation', { name: 'Primary' });
     await user.click(within(nav2).getByRole('button', { name: /Evidence/i }));
     await waitFor(() => {
@@ -93,7 +93,7 @@ describe('IndexedDB vault integration tests (fake-indexeddb)', () => {
     const user = userEvent.setup();
     const { unmount } = render(<App />);
 
-    await user.click(screen.getByRole('button', { name: 'Skip to inbox' }));
+    await user.click(screen.getByRole('button', { name: 'Enter VYRA ↗' }));
     const nav = screen.getByRole('navigation', { name: 'Primary' });
     await user.click(within(nav).getByRole('button', { name: /Evidence/i }));
 
@@ -128,7 +128,7 @@ describe('IndexedDB vault integration tests (fake-indexeddb)', () => {
     // Refresh #1 -> unlock -> failed check blocks everything
     unmount();
     const { unmount: unmount2 } = render(<App />);
-    await user.click(screen.getByRole('button', { name: 'Skip to inbox' }));
+    await user.click(screen.getByRole('button', { name: 'Enter VYRA ↗' }));
     const nav2 = screen.getByRole('navigation', { name: 'Primary' });
     await user.click(within(nav2).getByRole('button', { name: /Evidence/i }));
     await waitFor(() => {
@@ -163,7 +163,7 @@ describe('IndexedDB vault integration tests (fake-indexeddb)', () => {
     // Refresh #2 -> unlock -> STILL fails (never auto-healed silently)
     unmount2();
     render(<App />);
-    await user.click(screen.getByRole('button', { name: 'Skip to inbox' }));
+    await user.click(screen.getByRole('button', { name: 'Enter VYRA ↗' }));
     const nav3 = screen.getByRole('navigation', { name: 'Primary' });
     await user.click(within(nav3).getByRole('button', { name: /Evidence/i }));
     await waitFor(() => {

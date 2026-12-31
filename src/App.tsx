@@ -63,6 +63,7 @@ import {
 } from './screens/ComplaintScreen';
 import { AttackGraphScreen } from './screens/AttackGraphScreen';
 import { AiReviewScreen } from './screens/AiReviewScreen';
+import { DemoScreen } from './screens/DemoScreen';
 import { AuthScreen } from './auth/AuthScreen';
 import { firebaseAuth, isFirebaseConfigured } from './auth/firebase';
 import {
@@ -71,7 +72,26 @@ import {
   type ComplaintOptions,
 } from './utils/complaintPack';
 
-type AppView = 'intro' | ScreenId | 'verify' | 'complaint' | 'graph' | 'ai-review';
+type AppView =
+  | 'intro'
+  | ScreenId
+  | 'verify'
+  | 'complaint'
+  | 'graph'
+  | 'ai-review'
+  | 'demo';
+
+/** Views that must always open without sign-in, including offline in a fresh profile. */
+const PUBLIC_LOCAL_VIEWS = new Set<AppView>([
+  'intro',
+  'demo',
+  'inbox',
+  'case',
+  'evidence',
+  'graph',
+  'verify',
+  'complaint',
+]);
 
 interface UndoState {
   label: string;
@@ -126,6 +146,8 @@ export interface AppProps {
   };
   /** Optional inactivity timeout override honored in dev/test builds only. */
   autoLockMs?: number;
+  /** Optional override used only by tests to simulate Firebase auth configured with no user. */
+  requireAuthOverride?: boolean;
 }
 
 const DEFAULT_AUTO_LOCK_MS = 3 * 60 * 1000;
@@ -300,6 +322,9 @@ function AuthenticatedApp({
       if (window.location.hash === '#ai-review') {
         return 'ai-review';
       }
+      if (window.location.hash === '#demo') {
+        return 'demo';
+      }
     }
     return 'intro';
   });
@@ -336,6 +361,7 @@ function AuthenticatedApp({
   });
   const [localAiToken, setLocalAiToken] = useState('');
   const [aiReviewResetEpoch, setAiReviewResetEpoch] = useState(0);
+  const [demoResetEpoch, setDemoResetEpoch] = useState(0);
   const localAiTokenRef = useRef('');
   localAiTokenRef.current = localAiToken;
   const detectionClientRef = useRef<RuleDetectionClient | null>(null);
@@ -443,10 +469,6 @@ function AuthenticatedApp({
 
   useEffect(() => {
     const syncHash = () => {
-      if (!isAuthenticated) {
-        setView('intro');
-        return;
-      }
       if (window.location.hash === '#verify') {
         planeRef.current?.cancelFlight();
         setView('verify');
@@ -456,7 +478,14 @@ function AuthenticatedApp({
       } else if (window.location.hash === '#graph') {
         planeRef.current?.cancelFlight();
         setView('graph');
+      } else if (window.location.hash === '#demo') {
+        planeRef.current?.cancelFlight();
+        setView('demo');
       } else if (window.location.hash === '#ai-review') {
+        if (!isAuthenticated) {
+          setView('intro');
+          return;
+        }
         planeRef.current?.cancelFlight();
         setView('ai-review');
       }
@@ -543,7 +572,7 @@ function AuthenticatedApp({
   }, [incident.messageIds, inboxMessages, detectionResults, releasedMessageIds]);
 
   function handleNavigate(nextView: AppView) {
-    if (nextView !== 'intro' && !isAuthenticated) {
+    if (!PUBLIC_LOCAL_VIEWS.has(nextView) && !isAuthenticated) {
       onRequireAuth(nextView);
       return;
     }
@@ -556,11 +585,14 @@ function AuthenticatedApp({
       window.location.hash = 'graph';
     } else if (nextView === 'ai-review') {
       window.location.hash = 'ai-review';
+    } else if (nextView === 'demo') {
+      window.location.hash = 'demo';
     } else if (
       window.location.hash === '#verify' ||
       window.location.hash === '#complaint' ||
       window.location.hash === '#graph' ||
-      window.location.hash === '#ai-review'
+      window.location.hash === '#ai-review' ||
+      window.location.hash === '#demo'
     ) {
       history.replaceState(
         null,
@@ -1441,6 +1473,32 @@ function AuthenticatedApp({
     });
   }
 
+  function handleResetDemoData() {
+    planeRef.current?.cancelFlight();
+    setInboxMessages(DEMO_MESSAGES);
+    inboxMessagesRef.current = DEMO_MESSAGES;
+    setInboxViewState(INITIAL_INBOX_VIEW_STATE);
+    setReleasedMessageIds(new Set());
+    releasedMessageIdsRef.current = new Set();
+    hasRevealedDetailRef.current = false;
+    setMaskResetEpoch((prev) => prev + 1);
+    setComplaintOptions(INITIAL_COMPLAINT_OPTIONS);
+    setComplaintDrafts({ platformDraft: null, cybercrimeDraft: null });
+    setLocalAiToken('');
+    localAiTokenRef.current = '';
+    setAiReviewResetEpoch((prev) => prev + 1);
+    setDemoResetEpoch((prev) => prev + 1);
+    setUndoState(null);
+    // Only reset in-memory Case state when no encrypted IndexedDB vault exists.
+    if (!vaultInit) {
+      const freshIncident = DEMO_INCIDENTS[0]!;
+      setIncident(freshIncident);
+      incidentRef.current = freshIncident;
+      setAttachedMediaHashes({});
+      attachedRef.current = {};
+    }
+  }
+
   function handleRestoreDemoCase() {
     let previousIds = incidentRef.current.messageIds;
     void enqueueCaseMutation((latestIncident, latestAttached) => {
@@ -1524,7 +1582,7 @@ function AuthenticatedApp({
       ) : (
         <AppShell
           activeScreen={
-            view === 'verify'
+            view === 'verify' || view === 'demo'
               ? 'evidence'
               : view === 'complaint' ||
                   view === 'graph' ||
@@ -1551,7 +1609,8 @@ function AuthenticatedApp({
                 view === 'evidence' ||
                 view === 'complaint' ||
                 view === 'graph' ||
-                view === 'ai-review'
+                view === 'ai-review' ||
+                view === 'demo'
                   ? 'calc(104px + env(safe-area-inset-bottom, 0px))'
                   : undefined,
             }}
@@ -1592,6 +1651,7 @@ function AuthenticatedApp({
               releasedMessageIds={releasedMessageIds}
               onToggleReleaseMessage={handleToggleReleaseMessage}
               maskResetEpoch={maskResetEpoch}
+              demoResetEpoch={demoResetEpoch}
               onDetailRevealChange={handleDetailRevealChange}
               accountLinks={accountLinks}
             />
@@ -1630,6 +1690,7 @@ function AuthenticatedApp({
                 onExportEncryptedPack: handleExportEncryptedPack,
                 onAttachRealMediaFile: handleAttachRealMediaFile,
                 onOpenVerifier: () => handleNavigate('verify'),
+                onOpenDemo: () => handleNavigate('demo'),
               }}
             />
           )}
@@ -1682,6 +1743,24 @@ function AuthenticatedApp({
             />
           )}
 
+          {view === 'demo' && (
+            <DemoScreen
+              accounts={allAccounts}
+              messages={inboxMessages}
+              accountLinks={accountLinks}
+              vaultInitialized={vaultInit}
+              vaultUnlocked={Boolean(vaultKey)}
+              sealedRecordCount={sealedEntries.length}
+              resetEpoch={demoResetEpoch}
+              onResetDemoData={handleResetDemoData}
+              onOpenInbox={() => handleNavigate('inbox')}
+              onOpenCase={() => handleNavigate('case')}
+              onOpenAttackGraph={() => handleNavigate('graph')}
+              onOpenEvidence={() => handleNavigate('evidence')}
+              onOpenVerifier={() => handleNavigate('verify')}
+            />
+          )}
+
           {undoState && (
             <div
               className="undo-bar"
@@ -1721,7 +1800,8 @@ function AuthenticatedApp({
             view === 'evidence' ||
             view === 'complaint' ||
             view === 'graph' ||
-            view === 'ai-review') && (
+            view === 'ai-review' ||
+            view === 'demo') && (
             <button
               type="button"
               className="btn btn-quiet btn-sm"
@@ -1761,9 +1841,10 @@ function AuthenticatedApp({
   );
 }
 
-const shouldRequireAuth = import.meta.env.MODE !== 'test' && isFirebaseConfigured;
-
 export function App(props: AppProps = {}) {
+  const shouldRequireAuth =
+    props.requireAuthOverride ??
+    (import.meta.env.MODE !== 'test' && isFirebaseConfigured);
   const [user, setUser] = useState<User | null>(null);
   const [authMode, setAuthMode] = useState<AuthMode | null>(null);
   const [requestedView, setRequestedView] = useState<AppView | null>(null);
@@ -1779,7 +1860,7 @@ export function App(props: AppProps = {}) {
         setAuthMode(null);
       }
     });
-  }, []);
+  }, [shouldRequireAuth]);
 
   if (shouldRequireAuth && authMode && !user) {
     return <AuthScreen initialMode={authMode} />;
