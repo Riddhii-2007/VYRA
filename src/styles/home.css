@@ -213,13 +213,28 @@
 
 .hero-logo-3d-wrap {
   position: relative;
-  width: min(780px, 100%);
-  height: clamp(270px, 44vh, 420px);
+  width: min(860px, 100%);
+  height: clamp(300px, 48vh, 460px);
   margin: 0 auto 14px;
+}
+
+.hero-logo-3d-wrap::before {
+  content: '';
+  position: absolute;
+  inset: -4% -6%;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 62% 56% at 50% 50%,
+    color-mix(in srgb, var(--bg) 68%, transparent) 0%,
+    color-mix(in srgb, var(--cyan) 6%, transparent) 46%,
+    transparent 74%
+  );
+  z-index: 0;
 }
 
 .hero-logo-3d-host {
   position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
   cursor: grab;
