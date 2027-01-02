@@ -58,6 +58,11 @@ function formatNodeMessageLabel(indexOneBased: number, claimedAt: string): strin
   return `Message ${indexOneBased}, ${formatShortTime(claimedAt)}`;
 }
 
+function safeMediaFileName(raw: string | null | undefined): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  return trimmed.length > 0 ? trimmed : 'Unnamed image';
+}
+
 /**
  * Builds the Attack Graph model strictly from saved Case data and the output
  * of `computeAccountLinks`. Every saved account, message, and image appears
@@ -147,6 +152,7 @@ export function buildAttackGraphModel(
   });
 
   // Place saved message nodes in a middle chronological ring (y = -0.1)
+  const heldMediaIds = new Set<string>();
   const messageRadius = Math.max(2.2, savedMessages.length * 0.34);
   savedMessages.forEach((msg, idx) => {
     const angle =
@@ -154,6 +160,12 @@ export function buildAttackGraphModel(
     const detection = detectionResults.get(msg.id);
     const isHeld =
       detection?.action === 'hold' && !releasedMessageIds.has(msg.id);
+    if (isHeld) {
+      // Fail closed: mask media filenames whenever any referencing saved message is held.
+      for (const mid of msg.mediaIds) {
+        heldMediaIds.add(mid);
+      }
+    }
     nodes.push({
       id: `msg:${msg.id}`,
       kind: 'message',
@@ -180,15 +192,24 @@ export function buildAttackGraphModel(
   mediaIds.forEach((mediaId, idx) => {
     const angle = (idx / Math.max(1, mediaIds.length)) * Math.PI * 2;
     const item = mediaById.get(mediaId);
+    const isHeld = heldMediaIds.has(mediaId);
     nodes.push({
       id: `med:${mediaId}`,
       kind: 'media',
-      label: item ? item.fileName : mediaId,
-      sublabel: item?.isSimulated
-        ? 'Image placeholder (Simulated)'
-        : 'Attached image',
+      label: isHeld
+        ? 'Held image (Protected View)'
+        : item
+          ? safeMediaFileName(item.fileName)
+          : mediaId,
+      sublabel: isHeld
+        ? item?.isSimulated
+          ? 'Image placeholder (Simulated) · filename hidden in Protected View'
+          : 'Attached image · filename hidden in Protected View'
+        : item?.isSimulated
+          ? 'Image placeholder (Simulated)'
+          : 'Attached image',
       isSimulated: item?.isSimulated ?? true,
-      isHeld: false,
+      isHeld,
       hasLead: leadMediaIds.has(mediaId),
       position: [
         mediaIds.length === 1 ? 0 : Math.cos(angle) * mediaRadius,

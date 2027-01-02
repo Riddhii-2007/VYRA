@@ -124,4 +124,107 @@ describe('Private details detection, masking, and log safety', () => {
     expect(container.innerHTML).not.toContain('987-654-3210');
     expect(phoneBtn).toHaveTextContent('000-000-0000');
   });
+
+  it('masks complete multi-part addresses without leaving city, state, PIN code, or partial word fragments', () => {
+    const exactMessage =
+      'Hi, my name is Rahul. My phone number is 9876543210 and I live at Flat 204, Green Heights Apartments, Madhapur, Hyderabad, Telangana - 500081. Please save my details.';
+    const maskedExact = maskPrivateDetails(exactMessage);
+    expect(maskedExact).toBe(
+      'Hi, my name is Rahul. My phone number is [phone hidden] and I live at [address hidden]. Please save my details.'
+    );
+    for (const leaked of [
+      '9876543210',
+      'Flat 204',
+      'Green Heights',
+      'Madhapur',
+      'Hyderabad',
+      'rabad',
+      'Telangana',
+      '500081',
+    ]) {
+      expect(maskedExact).not.toContain(leaked);
+    }
+
+    // Protected View / MaskedMessageText keeps all address fragments and phone out of the DOM before reveal
+    const { container } = render(<MaskedMessageText text={exactMessage} />);
+    for (const leaked of [
+      '9876543210',
+      'Flat 204',
+      'Green Heights',
+      'Madhapur',
+      'Hyderabad',
+      'rabad',
+      'Telangana',
+      '500081',
+    ]) {
+      expect(container.innerHTML).not.toContain(leaked);
+    }
+    expect(container.textContent).toContain('Hi, my name is Rahul.');
+    expect(container.textContent).toContain('Please save my details.');
+    expect(container.textContent).not.toContain('Addressrabad');
+
+    const formatCases: Array<[string, string]> = [
+      [
+        'I live at H.No. 12-3-45, St. Mary\'s Road, Opp. Metro Station, Banjara Hills, Hyderabad, Telangana - 500034. Thanks.',
+        'I live at [address hidden]. Thanks.',
+      ],
+      [
+        'Send to 42 MG Road, Indiranagar, Bengaluru, Karnataka 560038.',
+        'Send to [address hidden].',
+      ],
+      [
+        'Deliver to 12 Park Street, Kolkata, West Bengal - 700016, please call first',
+        'Deliver to [address hidden], please call first',
+      ],
+      [
+        'Stay at Flat 204, Sun and Moon Apartments, Andheri West, Mumbai, Maharashtra - 400053, India. Call later.',
+        'Stay at [address hidden]. Call later.',
+      ],
+      [
+        'Flat 204, Green Heights Apartments, Madhapur, Hyderabad, Telangana',
+        '[address hidden]',
+      ],
+      [
+        'Flat 204 Green Heights Apartments Madhapur Hyderabad Telangana - 500081.',
+        '[address hidden].',
+      ],
+      [
+        'I saw Flat No 402, Pin code 500081 on the parcel.',
+        'I saw [address hidden] on the parcel.',
+      ],
+      [
+        'Flat No 402, Pin code 500081 is my old place.',
+        '[address hidden] is my old place.',
+      ],
+      [
+        'Stay at Flat 204, Green Heights Apartments and call me later.',
+        'Stay at [address hidden] and call me later.',
+      ],
+      [
+        'I moved to Room 12, and I will message you tomorrow.',
+        'I moved to [address hidden], and I will message you tomorrow.',
+      ],
+      [
+        'Flat 204, Green Heights, Madhapur, Hyderabad - 500081, call me at 9876543210.',
+        '[address hidden], call me at [phone hidden].',
+      ],
+    ];
+
+    for (const [input, expected] of formatCases) {
+      expect(maskPrivateDetails(input)).toBe(expected);
+    }
+
+    // Unrelated conversation text must NOT be masked as an address
+    const benignMessages = [
+      'I live in Hyderabad and my friend lives in Pune.',
+      'Please send the PDF before 5 pm tomorrow.',
+      'My bill is 500081 rupees.',
+      'Room 204 has a fee of 500000.',
+    ];
+    for (const msg of benignMessages) {
+      expect(maskPrivateDetails(msg)).toBe(
+        msg.startsWith('Room 204') ? '[address hidden] has a fee of 500000.' : msg
+      );
+    }
+  });
 });

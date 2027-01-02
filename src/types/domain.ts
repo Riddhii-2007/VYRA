@@ -2,6 +2,11 @@ export type LanguageCode = 'en' | 'hi' | 'hinglish' | 'te' | 'mixed';
 
 export type ScreenId = 'inbox' | 'case' | 'evidence';
 
+export type ProvenanceLevel =
+  | 'SIMULATED_CAPTURE'
+  | 'IMPORTED_EXPORT'
+  | 'USER_SUBMITTED';
+
 export interface Account {
   id: string;
   handle: string;
@@ -12,6 +17,10 @@ export interface Account {
   createdAt: string;
   isSimulated: boolean;
   isSelf?: boolean;
+  /** Optional explicit source label for live relay or imported chat accounts. */
+  sourceLabel?: 'Live (test bot)' | 'Imported chat';
+  /** Optional provenance classification preserved when saved to an encrypted case. */
+  provenanceLevel?: ProvenanceLevel;
 }
 
 export interface MediaItem {
@@ -51,6 +60,10 @@ export interface Message {
   /** Stays null until Stage 3 detection runs on device. */
   triageAction: null;
   isSimulated: boolean;
+  /** Optional explicit source label for live relay or imported chat messages. */
+  sourceLabel?: 'Live (test bot)' | 'Imported chat';
+  /** Optional provenance classification preserved in encrypted snapshots and chain entries. */
+  provenanceLevel?: ProvenanceLevel;
 }
 
 export type IncidentStatus = 'open' | 'reviewing' | 'archived';
@@ -87,6 +100,8 @@ export interface EvidenceRecord {
   /** Empty until Stage 2 checks the optional server timestamp receipt. */
   timestampReceiptState: null;
   isSimulated: boolean;
+  /** Optional provenance classification for this record. */
+  provenanceLevel?: ProvenanceLevel;
 }
 
 export const LANGUAGE_LABELS: Record<LanguageCode, string> = {

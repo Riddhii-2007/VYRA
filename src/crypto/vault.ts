@@ -14,6 +14,45 @@ export interface EncryptedBlob {
   ciphertext: string;
 }
 
+export interface EncryptedBinaryBlob {
+  iv: ArrayBuffer;
+  ciphertext: ArrayBuffer;
+}
+
+export async function encryptBytes(
+  key: CryptoKey,
+  data: Uint8Array
+): Promise<EncryptedBinaryBlob> {
+  const ivBuffer = new ArrayBuffer(IV_BYTES);
+  const iv = new Uint8Array(ivBuffer);
+  crypto.getRandomValues(iv);
+  const plaintext = new ArrayBuffer(data.byteLength);
+  new Uint8Array(plaintext).set(data);
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    key,
+    plaintext
+  );
+  return { iv: ivBuffer, ciphertext };
+}
+
+export async function decryptBytes(
+  key: CryptoKey,
+  blob: EncryptedBinaryBlob
+): Promise<Uint8Array> {
+  try {
+    const iv = new Uint8Array(blob.iv);
+    const decrypted = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv },
+      key,
+      blob.ciphertext
+    );
+    return new Uint8Array(decrypted);
+  } catch {
+    throw new Error('Incorrect passphrase or corrupted encrypted image data.');
+  }
+}
+
 export interface EncryptedExportEnvelope {
   format: 'vyra-encrypted-case-pack-v1';
   kdf: 'PBKDF2-SHA256';

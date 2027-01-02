@@ -93,11 +93,17 @@ export function AttackGraphScreen({
   );
   const [replaySeed, setReplaySeed] = useState(0);
 
-  // Re-hide revealed quotes on Quick hide or auto-lock
+  // Re-hide revealed quotes on Quick hide, auto-lock, or case switch
   useEffect(() => {
     setRevealedQuoteKeys(new Set());
     setConfirmingQuoteKey(null);
   }, [maskResetEpoch]);
+
+  useEffect(() => {
+    setSelectedId(null);
+    setRevealedQuoteKeys(new Set());
+    setConfirmingQuoteKey(null);
+  }, [incident.id]);
 
   // Progressive lead reveal in chronological evidence order; instant under reduced motion
   useEffect(() => {
@@ -148,7 +154,15 @@ export function AttackGraphScreen({
             that separate accounts belong to the same person or are coordinated.
           </p>
         </div>
-        <span className="sim-note">Simulated environment</span>
+        <span className="sim-note">
+          {(() => {
+            const hasSim = model.nodes.some((n) => n.isSimulated);
+            const hasReal = model.nodes.some((n) => !n.isSimulated);
+            if (hasSim && hasReal) return 'Mixed (Simulated + real)';
+            if (hasReal) return 'Local case data';
+            return 'Simulated environment';
+          })()}
+        </span>
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -255,8 +269,8 @@ export function AttackGraphScreen({
         >
           {model.accountCount} accounts · {model.messageCount} messages ·{' '}
           {model.mediaCount} images · {visibleLeads.length}/{model.leadEdges.length}{' '}
-          leads · Limit: real image perceptual hashing is not yet connected in
-          the app UI.
+          leads · Limit: perceptual hashing runs on real uploaded images inside
+          Evidence; demo placeholders remain unhashed.
         </p>
       </div>
 
@@ -390,6 +404,20 @@ export function AttackGraphScreen({
                         )}
                       </>
                     )}
+                    {reason.type === 'shared_threat_theme' && (
+                      <div className="thread-subline">
+                        Both accounts triggered the same harassment rule theme
+                        (signal only, not proof of shared ownership).
+                      </div>
+                    )}
+                    {reason.type === 'fuzzy_wording' &&
+                      typeof reason.similarityScore === 'number' && (
+                        <div className="thread-subline">
+                          Paraphrased wording matched after masking private
+                          details ({Math.round(reason.similarityScore * 100)}%
+                          token overlap; lead only, not proof).
+                        </div>
+                      )}
                   </li>
                 );
               }
@@ -397,6 +425,20 @@ export function AttackGraphScreen({
               return (
                 <li key={key}>
                   <strong>{reason.label}:</strong> {reason.detail}
+                  {reason.type === 'shared_threat_theme' && (
+                    <div className="thread-subline">
+                      Both accounts triggered the same harassment rule theme
+                      (signal only, not proof of shared ownership).
+                    </div>
+                  )}
+                  {reason.type === 'fuzzy_wording' &&
+                    typeof reason.similarityScore === 'number' && (
+                      <div className="thread-subline">
+                        Paraphrased wording matched after masking private
+                        details ({Math.round(reason.similarityScore * 100)}%
+                        token overlap; lead only, not proof).
+                      </div>
+                    )}
                 </li>
               );
             })}

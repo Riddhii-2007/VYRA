@@ -20,7 +20,7 @@ The experience must be calm, clear, and victim-centred. Users may be frightened 
 
 The FastAPI backend has three strictly separated responsibilities:
 1. **Evidence timestamping** (Stage 2): two endpoints only (`/timestamp`, `/verify`). The timestamp call receives only the latest evidence-chain SHA-256 hash (`extra="forbid"` rejects all other fields).
-2. **Local read-only Telegram business-bot relay** (Stage 4): runs locally on the user's own laptop only, with authenticated local access. Read-only (never sends, edits, or deletes anything in Telegram), restricted to user-allowed chats only, bot token kept in an untracked `.env`. It may handle message text only to pass it to the app and must never log or store it.
+2. **Local read-only Telegram test-bot relay** (Stage 4 live prototype): runs locally on the user's own laptop only (`127.0.0.1:8002`), separate from `main.py` and `ai_review.py`, using long polling (`getUpdates`) with a normal Telegram test bot (differs from a connected business bot). Authenticated local access only (`Origin` + per-startup token). Read-only (never sends, edits, or deletes anything in Telegram), restricted to optionally configured `TELEGRAM_ALLOWED_CHAT_IDS` and private chats joined with the per-startup random `/start` code, bot token kept in an untracked `backend/.env`. Handles text messages only and must never log or store message text or the bot token.
 3. **Optional consented AI case review proxy** (Stage 9): a dedicated proxy endpoint to OpenRouter used only after explicit user consent and on-device redaction. It receives only redacted case text (handles replaced with `Account A`, `B`, `C`; personal details stripped; exact text shown to the user before sending). Never images. Requests must enforce zero data retention and deny data collection. Message text is treated as untrusted data; AI output triggers no actions and never lowers a local warning.
 
 Allow server requests (CORS) only from the configured VYRA app origin(s), never `*`.
@@ -232,14 +232,15 @@ Tests must confirm that changing, deleting (first, middle, or **last** record), 
 ### Stage 4: Telegram Live Messages (formerly Stage 3A)
 
 Built after Stage 3 detection:
-- Use a Telegram connected business bot with the FastAPI backend running locally on the user's own laptop.
+- Live prototype uses a normal Telegram test bot with long polling (`getUpdates`) via a separate local FastAPI relay (`backend/telegram_relay.py` on `127.0.0.1:8002`), separate from `main.py` and `ai_review.py`. This differs from a connected business bot so a single test bot can run locally without Telegram Business setup.
 - **Read-only**: never send, edit, or delete anything in Telegram.
-- Only read chats the user explicitly allows.
-- Keep the bot token in an untracked `.env` file (never in source code or git).
-- Restrict relay endpoints to local, authenticated access only.
-- The local backend may handle message text only to pass it to the app, and **must not log or store it**.
-- **Hold hides a message inside VYRA only**; state this clearly on screen.
-- Keep demo data as a separate, clearly labelled mode.
+- **Allowed chats**: allow optional `TELEGRAM_ALLOWED_CHAT_IDS` in `backend/.env`, plus any **private** chat that sends `/start <code>` matching the random join code created at each relay start (valid until the relay stops). Group/supergroup/channel chats, wrong codes, and bare `/start` messages are dropped, and `/start` messages are never shown in the Inbox.
+- **Text messages only**: ignore photos, videos, stickers, documents, voice notes, and edits.
+- Keep the bot token in an untracked `backend/.env` file (never print, log, or commit it).
+- Restrict relay endpoints to local, authenticated access only (`Origin` + per-startup token). Without the local token, no live messages are shown even on screens open without sign-in.
+- The local backend may handle message text only to pass it to the app, and **must not log or write it to disk**.
+- Label live messages `"Live (test bot)"`, keep them separate from fictional demo data, and keep demo `Reset` away from saved evidence.
+- **Hold hides a message inside VYRA only, not in Telegram**; state this clearly on screen.
 - VYRA still cannot read WhatsApp (do not claim that it can).
 
 ### Stage 5: On-Device Account Linking

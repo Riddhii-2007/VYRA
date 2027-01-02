@@ -117,4 +117,97 @@ describe('Stage 8 Attack Graph model', () => {
     expect(simLead).toBeDefined();
     expect(simLead?.strength).not.toBe('strong');
   });
+
+  it('masks held media node filenames (fail-closed across mixed references), restores on release, and handles missing filenames', () => {
+    const heldMsg = {
+      ...DEMO_MESSAGES.find((m) => m.id === 'msg-015')!,
+      mediaIds: ['med-held-only', 'med-shared-mixed'],
+    };
+    const openMsg = {
+      ...DEMO_MESSAGES.find((m) => m.id === 'msg-002')!,
+      mediaIds: ['med-shared-mixed', 'med-open-only', 'med-blank-name'],
+    };
+    const messages = [heldMsg, openMsg];
+    const media = [
+      {
+        ...DEMO_MEDIA[0]!,
+        id: 'med-held-only',
+        fileName: 'secret-held-only.png',
+        placeholderLabel: 'Sensitive label A',
+      },
+      {
+        ...DEMO_MEDIA[0]!,
+        id: 'med-shared-mixed',
+        fileName: 'secret-mixed-ref.png',
+        placeholderLabel: 'Sensitive label B',
+      },
+      {
+        ...DEMO_MEDIA[0]!,
+        id: 'med-open-only',
+        fileName: 'visible-normal.png',
+        placeholderLabel: 'Normal label',
+      },
+      {
+        ...DEMO_MEDIA[0]!,
+        id: 'med-blank-name',
+        fileName: '   ',
+        placeholderLabel: 'Blank label',
+      },
+    ];
+    const incident = {
+      ...DEMO_INCIDENTS[0]!,
+      messageIds: [heldMsg.id, openMsg.id],
+      mediaIds: media.map((m) => m.id),
+    };
+    const detection = new Map(
+      analyzeMessagesWithRules(messages).map((r) => [r.messageId, r])
+    );
+    expect(detection.get(heldMsg.id)?.action).toBe('hold');
+    expect(detection.get(openMsg.id)?.action).toBe('allow');
+
+    // Protected View (heldMsg unreleased)
+    const heldModel = buildAttackGraphModel(
+      incident,
+      DEMO_ACCOUNTS,
+      messages,
+      media,
+      [],
+      detection,
+      new Set()
+    );
+    const heldOnlyNode = heldModel.nodes.find((n) => n.id === 'med:med-held-only')!;
+    const mixedNode = heldModel.nodes.find((n) => n.id === 'med:med-shared-mixed')!;
+    const openNode = heldModel.nodes.find((n) => n.id === 'med:med-open-only')!;
+    const blankNode = heldModel.nodes.find((n) => n.id === 'med:med-blank-name')!;
+
+    expect(heldOnlyNode.isHeld).toBe(true);
+    expect(heldOnlyNode.label).toBe('Held image (Protected View)');
+    expect(heldOnlyNode.sublabel).toContain('filename hidden in Protected View');
+    expect(mixedNode.isHeld).toBe(true);
+    expect(mixedNode.label).toBe('Held image (Protected View)');
+    expect(openNode.isHeld).toBe(false);
+    expect(openNode.label).toBe('visible-normal.png');
+    expect(blankNode.isHeld).toBe(false);
+    expect(blankNode.label).toBe('Unnamed image');
+
+    // Normal View after releasing heldMsg
+    const releasedModel = buildAttackGraphModel(
+      incident,
+      DEMO_ACCOUNTS,
+      messages,
+      media,
+      [],
+      detection,
+      new Set([heldMsg.id])
+    );
+    expect(
+      releasedModel.nodes.find((n) => n.id === 'med:med-held-only')?.isHeld
+    ).toBe(false);
+    expect(
+      releasedModel.nodes.find((n) => n.id === 'med:med-held-only')?.label
+    ).toBe('secret-held-only.png');
+    expect(
+      releasedModel.nodes.find((n) => n.id === 'med:med-shared-mixed')?.label
+    ).toBe('secret-mixed-ref.png');
+  });
 });

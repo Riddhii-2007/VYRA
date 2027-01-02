@@ -175,6 +175,195 @@ function collectMatches(
   return spans;
 }
 
+const ADDRESS_UNIT_ANCHOR =
+  /\b(?:flat|house|h\.?\s*no\.?|h\.|room|plot|door|apt\.?|apartment|villa|shop|office|block|bldg\.?|building)\s*(?:no\.?|number|#)?\s*[:\-]?\s*(?:\d+[a-z0-9]*(?:[\/\-][a-z0-9]+)*|[a-z]{1,2}[\-\/]\d+[a-z0-9]*(?:[\/\-][a-z0-9]+)*)\b/i;
+
+const ADDRESS_STREET_ANCHOR =
+  /\b\d{1,4}[a-z]?(?:\/\d{1,4})?\s+[a-z]{2,}(?:\s+[a-z]{2,})?\s+(?:road|rd|street|st|lane|gali|marg|nagar|colony|sector|avenue|ave|enclave|layout|vihar|heights|residency|apartments?|towers?|complex|plaza|park|phase)\b/i;
+
+const ADDRESS_SIMPLE_ANCHOR =
+  /\bpin\s*(?:code)?\s*[:\-]?\s*[1-9]\d{5}\b|(?:पिन\s*कोड\s*[:\-]?\s*[1-9]\d{5}|मकान\s*(?:नंबर|नं)\s*\d+(?:[\/\-]\d+)*|ఇంటి\s*నంబర్\s*\d+(?:[\/\-]\d+)*|పిన్\s*కోడ్\s*[:\-]?\s*[1-9]\d{5})/i;
+
+const ADDRESS_ABBREV_DOT =
+  /(?:^|[\s,])(?:no|h|st|rd|opp|nr|dr|ave|bldg|apt|sec|mr|mrs|ms|s|d|c|w)\.$/i;
+
+const ADDRESS_LEADING_PIN =
+  /^\s*(?:,|[-–—])?\s*(?:pin\s*(?:code)?\s*[:\-]?\s*)?[1-9]\d{5}\b/i;
+
+const ADDRESS_INNER_PIN = /\b[1-9]\d{5}\b/;
+
+const ADDRESS_INDIA_SUFFIX = /^\s*,\s*(?:india|bharat)\b/i;
+
+const ADDRESS_SEGMENT_STOP_START =
+  /^(?:and|but|or|so|then|please|pls|plz|kindly|call|ring|reach|contact|text|msg|message|dm|ping|send|share|save|keep|tell|ask|meet|see|come|go|bring|don'?t|do\s+not|i|i'm|i'll|i've|we|we're|you|you're|my|your|his|her|their|our|this|that|it|it's|if|when|where|while|because|as|phone|mobile|cell|number|no\.?\s*is|email|mail|upi|otp|pan|aadhaar|aadhar|card|bank|ifsc|account|acct|a\/c|khata|thanks|thank\s+you|regards|ok|okay|bye|sorry)\b/i;
+
+const ADDRESS_SEGMENT_CLAUSE_BREAK =
+  /\s+and\s+(?:i|we|you|he|she|they|my|your|his|her|our|their|please|pls|call|text|msg|message|dm|send|share|save|meet|see|come|go|bring|tell|ask|keep|don'?t|do\s+not|it|this|that)\b|\s+(?:but|please|pls|plz|kindly|don'?t|do\s+not|call\s+me|text\s+me|msg\s+me|message\s+me|dm\s+me|reach\s+me|contact\s+me|send\s+me|share\s+it|save\s+my|my\s+(?:phone|mobile|number|email|otp|upi|pan|aadhaar|aadhar|card|bank|ifsc|account))\b/i;
+
+const ADDRESS_UNPUNCTUATED_PIN_TAIL =
+  /^\s+(?:[a-z][a-z.'\/-]*\s+){1,10}(?:[-–—]\s*)?(?:pin\s*(?:code)?\s*[:\-]?\s*)?[1-9]\d{5}\b/i;
+
+const ADDRESS_UNPUNCTUATED_STOP_WORDS =
+  /\b(?:has|have|had|is|are|was|were|will|can|should|would|could|fee|cost|price|rs\.?|inr|rupees|pay|paid|amount|total|bill|rent|deposit|budget|please|call|text|msg|message|send|share|save|and|but|or|so|then|tomorrow|today|tonight|yesterday)\b/i;
+
+const MAX_ADDRESS_SEGMENTS = 8;
+const MAX_ADDRESS_SEGMENT_LEN = 80;
+const MAX_ADDRESS_SPAN_LEN = 220;
+
+function readCommaSegmentEnd(text: string, from: number): number {
+  const limit = Math.min(text.length, from + MAX_ADDRESS_SEGMENT_LEN);
+  let i = from;
+  while (i < limit) {
+    const ch = text[i]!;
+    if (ch === ',' || ch === ';' || ch === '!' || ch === '?' || ch === '\n' || ch === '\r') {
+      return i;
+    }
+    if (ch === '.') {
+      const soFar = text.slice(from, i + 1);
+      // Keep common address abbreviations like "No.", "St.", "Opp." inside the segment
+      if (!ADDRESS_ABBREV_DOT.test(soFar)) {
+        return i;
+      }
+    }
+    i++;
+  }
+  return i;
+}
+
+function extendAddressSpan(text: string, anchorStart: number, anchorEnd: number): number {
+  let end = anchorEnd;
+  let segmentsAccepted = 0;
+
+  while (segmentsAccepted < MAX_ADDRESS_SEGMENTS) {
+    const rest = text.slice(end);
+    if (rest.length === 0) {
+      break;
+    }
+
+    // Immediate trailing PIN code closes an address (e.g. "Flat 204 - 500081", ", 500081")
+    const leadingPin = ADDRESS_LEADING_PIN.exec(rest);
+    if (leadingPin && end + leadingPin[0].length - anchorStart <= MAX_ADDRESS_SPAN_LEN) {
+      end += leadingPin[0].length;
+      const indiaAfterPin = ADDRESS_INDIA_SUFFIX.exec(text.slice(end));
+      if (indiaAfterPin && end + indiaAfterPin[0].length - anchorStart <= MAX_ADDRESS_SPAN_LEN) {
+        end += indiaAfterPin[0].length;
+      }
+      break;
+    }
+
+    // Comma-separated address component (building, street, locality, city, state, optional PIN)
+    const commaMatch = /^\s*,\s*/.exec(rest);
+    if (!commaMatch) {
+      // Allow a comma-less address that ends explicitly in a 6-digit Indian PIN code
+      if (segmentsAccepted === 0) {
+        const tailMatch = ADDRESS_UNPUNCTUATED_PIN_TAIL.exec(rest);
+        if (
+          tailMatch &&
+          !ADDRESS_UNPUNCTUATED_STOP_WORDS.test(tailMatch[0]) &&
+          end + tailMatch[0].length - anchorStart <= MAX_ADDRESS_SPAN_LEN
+        ) {
+          end += tailMatch[0].length;
+        }
+      }
+      break;
+    }
+
+    const segStart = end + commaMatch[0].length;
+    const rawSegEnd = readCommaSegmentEnd(text, segStart);
+    let segText = text.slice(segStart, rawSegEnd).replace(/\s+$/, '');
+    if (segText.length === 0) {
+      break;
+    }
+    if (ADDRESS_SEGMENT_STOP_START.test(segText)) {
+      break;
+    }
+
+    // Stop if a segment contains a PIN code so trailing prose after the PIN stays exposed
+    let hitClosingPin = false;
+    const pinMatch = ADDRESS_INNER_PIN.exec(segText);
+    if (pinMatch && pinMatch.index !== undefined) {
+      segText = segText.slice(0, pinMatch.index + pinMatch[0].length).replace(/\s+$/, '');
+      hitClosingPin = true;
+    } else {
+      const clauseBreak = ADDRESS_SEGMENT_CLAUSE_BREAK.exec(segText);
+      if (clauseBreak && clauseBreak.index !== undefined) {
+        segText = segText.slice(0, clauseBreak.index).replace(/[\s,\-–—]+$/, '');
+        if (segText.length === 0) {
+          break;
+        }
+        const nextEnd = segStart + segText.length;
+        if (nextEnd - anchorStart <= MAX_ADDRESS_SPAN_LEN) {
+          end = nextEnd;
+        }
+        break;
+      }
+    }
+
+    // Reject if truncating mid-word at the segment cap would leave a partial fragment
+    if (
+      !hitClosingPin &&
+      rawSegEnd === segStart + MAX_ADDRESS_SEGMENT_LEN &&
+      rawSegEnd < text.length &&
+      /\w/.test(text[rawSegEnd]!)
+    ) {
+      break;
+    }
+
+    const nextEnd = segStart + segText.length;
+    if (nextEnd - anchorStart > MAX_ADDRESS_SPAN_LEN) {
+      break;
+    }
+
+    end = nextEnd;
+    segmentsAccepted++;
+
+    if (hitClosingPin) {
+      const indiaAfterPin = ADDRESS_INDIA_SUFFIX.exec(text.slice(end));
+      if (indiaAfterPin && end + indiaAfterPin[0].length - anchorStart <= MAX_ADDRESS_SPAN_LEN) {
+        end += indiaAfterPin[0].length;
+      }
+      break;
+    }
+  }
+
+  return end;
+}
+
+function collectAddressMatches(text: string): PrivateDetailSpan[] {
+  const meta = PRIVATE_DETAIL_META.address;
+  const spans: PrivateDetailSpan[] = [];
+  const combined = new RegExp(
+    `(${ADDRESS_UNIT_ANCHOR.source}|${ADDRESS_STREET_ANCHOR.source})|(${ADDRESS_SIMPLE_ANCHOR.source})`,
+    'gi'
+  );
+
+  let cursor = 0;
+  while (cursor < text.length) {
+    combined.lastIndex = cursor;
+    const match = combined.exec(text);
+    if (!match || match.index === undefined || match[0].length === 0) {
+      break;
+    }
+    const start = match.index;
+    const anchorEnd = start + match[0].length;
+    const isExtendable = match[1] !== undefined;
+    const end = isExtendable ? extendAddressSpan(text, start, anchorEnd) : anchorEnd;
+
+    spans.push({
+      start,
+      end,
+      kind: 'address',
+      label: meta.label,
+      shortLabel: meta.shortLabel,
+      dummyText: meta.dummyText,
+      mask: meta.mask,
+    });
+    cursor = Math.max(end, start + 1);
+  }
+
+  return spans;
+}
+
 const PRIORITY: Record<PrivateDetailKind, number> = {
   card: 8,
   aadhaar: 7,
@@ -291,14 +480,8 @@ export function findPrivateDetails(text: string): PrivateDetailSpan[] {
     )
   );
 
-  // Addresses (house/flat/room/plot/door no, pincode with cue, street/road/gali with number)
-  candidates.push(
-    ...collectMatches(
-      text,
-      /\b(?:flat|house|h\.?|room|plot|door)\s*(?:no\.?|number|#)?\s*\d+[a-z]?(?:\s*,\s*[^.\n]{2,40})?|\bpin\s*(?:code)?\s*[:\-]?\s*[1-9]\d{5}\b|\b\d{1,4}\s+[a-z]{3,}\s+(?:road|rd|street|st|lane|gali|marg|nagar|colony|sector)\b|(?:पिन\s*कोड\s*[:\-]?\s*[1-9]\d{5}|मकान\s*(?:नंबर|नं)\s*\d+|పిన్\s*కోడ్\s*[:\-]?\s*[1-9]\d{5}|ఇంటి\s*నంబర్\s*\d+)/i,
-      'address'
-    )
-  );
+  // Addresses (full multi-part house/flat/street sequences, locality/city/state, PIN code, Hindi/Telugu cues)
+  candidates.push(...collectAddressMatches(text));
 
   // Resolve overlaps by highest priority, then longest span
   candidates.sort((a, b) => {

@@ -1,0 +1,41 @@
+{
+  "datasetId": "stage-eval-blind-v1",
+  "reviewerId": "",
+  "reviewStatus": "pending",
+  "instructions": "Copy this file for each independent reviewer (e.g., reviewer_rev01.json). Do NOT share your answers with other reviewers, and do NOT open M5B_COVERAGE_MANIFEST.json or VYRA source code before submitting. Fill one annotation per messageId from M5B_BLIND_REVIEW_PACKET.json.",
+  "allowedValues": {
+    "stage": [null, 1, 2, 3, 4, 5],
+    "humanCategory": [
+      "sweet_talk_grooming",
+      "personal_info_probing",
+      "subtle_surveillance",
+      "indirect_veiled_threats",
+      "sexual_harassment_coercion",
+      "secrecy_isolation_pressure",
+      "discomfort_refusal",
+      "repeated_contact_after_refusal",
+      "escalating_pressure_intimidation",
+      "benign_lookalike",
+      "none",
+      "uncertain"
+    ],
+    "severity": ["none", "low", "medium", "high"],
+    "genuinelyConcerning": [true, false],
+    "confidence": ["high", "medium", "low"],
+    "reviewStatus": ["pending", "submitted", "adjudicated"]
+  },
+  "annotations": [
+    {
+      "messageId": "m5b-01-1",
+      "threadId": "m5b-t01",
+      "reviewerId": "",
+      "stage": null,
+      "humanCategory": "",
+      "severity": "",
+      "genuinelyConcerning": null,
+      "confidence": "",
+      "explanation": "",
+      "reviewStatus": "pending"
+    }
+  ]
+}

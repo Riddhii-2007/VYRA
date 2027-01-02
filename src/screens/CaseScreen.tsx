@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   LANGUAGE_LABELS,
   type Account,
@@ -30,6 +30,11 @@ import {
   type MessageDetectionResult,
 } from '../detection/types';
 import type { AccountLink } from '../linking/types';
+import type { ImageReuseMatch } from '../linking/imageReuse';
+import {
+  MANIPULATION_VERDICT_LABELS,
+  type StoredManipulationCheck,
+} from '../media/imageForensics';
 import type { ScreenLoadState } from './InboxScreen';
 
 interface CaseScreenProps {
@@ -46,7 +51,14 @@ interface CaseScreenProps {
   onRestoreDemoCase: () => void;
   onOpenComplaintHelper?: () => void;
   onOpenAttackGraph?: () => void;
+  onOpenEvidence?: () => void;
   onOpenAiReview?: () => void;
+  perceptualHashes?: Record<
+    string,
+    { hash: string | null; error: string | null }
+  >;
+  imageReuseMatches?: Record<string, ImageReuseMatch[]>;
+  manipulationChecks?: Record<string, StoredManipulationCheck | null>;
   detectionResults?: Map<string, MessageDetectionResult>;
   releasedMessageIds?: Set<string>;
   onToggleReleaseMessage?: (messageId: string) => void;
@@ -54,6 +66,10 @@ interface CaseScreenProps {
   demoResetEpoch?: number;
   onDetailRevealChange?: (hasRevealed: boolean) => void;
   accountLinks?: AccountLink[];
+  cases?: Incident[];
+  activeCaseId?: string;
+  onSelectCase?: (caseId: string) => void;
+  onCreateNewCase?: (title: string) => void;
 }
 
 function formatAxisTick(timeMs: number, isBurstMode: boolean): string {
@@ -82,7 +98,11 @@ export function CaseScreen({
   onRestoreDemoCase,
   onOpenComplaintHelper,
   onOpenAttackGraph,
+  onOpenEvidence,
   onOpenAiReview,
+  perceptualHashes,
+  imageReuseMatches,
+  manipulationChecks,
   detectionResults,
   releasedMessageIds,
   onToggleReleaseMessage,
@@ -90,6 +110,10 @@ export function CaseScreen({
   demoResetEpoch = 0,
   onDetailRevealChange,
   accountLinks = [],
+  cases,
+  activeCaseId,
+  onSelectCase,
+  onCreateNewCase,
 }: CaseScreenProps) {
   const [draftNote, setDraftNote] = useState(incident.userNote);
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
@@ -101,10 +125,28 @@ export function CaseScreen({
   const [confirmingLinkKey, setConfirmingLinkKey] = useState<string | null>(
     null
   );
+  const [creatingCase, setCreatingCase] = useState(false);
+  const [newCaseTitle, setNewCaseTitle] = useState('');
+  const cancelNewCaseBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     setDraftNote(incident.userNote);
   }, [incident.userNote, demoResetEpoch]);
+
+  // Clear selection and revealed quotes whenever active case switches.
+  useEffect(() => {
+    setSelectedMessageId(null);
+    setActiveBurstIndex(0);
+    setRevealedLinkKeys(new Set());
+    setConfirmingLinkKey(null);
+  }, [incident.id]);
+
+  // Focus Cancel only when opening the New case form (never while typing title).
+  useEffect(() => {
+    if (creatingCase) {
+      cancelNewCaseBtnRef.current?.focus();
+    }
+  }, [creatingCase]);
 
   // Re-hide any revealed shared-phrase evidence on Quick hide or auto-lock.
   useEffect(() => {
@@ -204,11 +246,19 @@ export function CaseScreen({
 
   const referencedMedia = useMemo(() => {
     const seen = new Set<string>();
-    const items: Array<{ item: MediaItem; attachedByCount: number }> = [];
+    const items: Array<{ item: MediaItem; attachedByCount: number; isHeld: boolean }> = [];
     const accountsByMedia = new Map<string, Set<string>>();
+    const heldMediaIds = new Set<string>();
 
     for (const msg of timeline.sortedMessages) {
+      const msgHeld =
+        detectionResults?.get(msg.id)?.action === 'hold' &&
+        !(releasedMessageIds?.has(msg.id) ?? false);
       for (const mediaId of msg.mediaIds) {
+        if (msgHeld) {
+          // Fail closed: mask media filenames whenever any referencing message is held.
+          heldMediaIds.add(mediaId);
+        }
         let senders = accountsByMedia.get(mediaId);
         if (!senders) {
           senders = new Set<string>();
@@ -219,8 +269,19 @@ export function CaseScreen({
           seen.add(mediaId);
           const mediaItem = mediaById.get(mediaId);
           if (mediaItem) {
-            items.push({ item: mediaItem, attachedByCount: 0 });
+            items.push({ item: mediaItem, attachedByCount: 0, isHeld: false });
           }
+        }
+      }
+    }
+
+    // Also include real uploaded/imported media scoped directly to this case.
+    for (const mediaId of incident.mediaIds) {
+      if (!seen.has(mediaId)) {
+        const mediaItem = mediaById.get(mediaId);
+        if (mediaItem) {
+          seen.add(mediaId);
+          items.push({ item: mediaItem, attachedByCount: 0, isHeld: false });
         }
       }
     }
@@ -228,8 +289,15 @@ export function CaseScreen({
     return items.map((entry) => ({
       ...entry,
       attachedByCount: accountsByMedia.get(entry.item.id)?.size ?? 0,
+      isHeld: heldMediaIds.has(entry.item.id),
     }));
-  }, [timeline.sortedMessages, mediaById]);
+  }, [
+    timeline.sortedMessages,
+    incident.mediaIds,
+    mediaById,
+    detectionResults,
+    releasedMessageIds,
+  ]);
 
   // Mobile groups consecutive messages belonging to the same burst into one shaded band
   const mobileGroups = useMemo(() => {
@@ -345,8 +413,125 @@ export function CaseScreen({
             <p className="case-summary-strip">{summaryParts.join(' · ')}</p>
           )}
         </div>
-        <span className="sim-note">Simulated environment</span>
+        <span className="sim-note">
+          {(() => {
+            const hasSim =
+              timeline.sortedMessages.some((m) => m.isSimulated) ||
+              referencedMedia.some((r) => r.item.isSimulated);
+            const hasReal =
+              timeline.sortedMessages.some((m) => !m.isSimulated) ||
+              referencedMedia.some((r) => !r.item.isSimulated);
+            if (hasSim && hasReal) return 'Mixed (Simulated + real)';
+            if (hasReal) return 'Local case data';
+            return 'Simulated environment';
+          })()}
+        </span>
       </div>
+
+      {cases && cases.length > 0 && (onSelectCase || onCreateNewCase) && (
+        <div
+          className="state-panel mt-4"
+          aria-label="Case switcher"
+          style={{ padding: '12px 16px' }}
+        >
+          <div className="flex flex-wrap items-end gap-3">
+            {onSelectCase && (
+              <div
+                className="filter-field"
+                style={{ flex: '1 1 240px', maxWidth: '420px' }}
+              >
+                <label htmlFor="case-selector" className="filter-label">
+                  Active case ({cases.length})
+                </label>
+                <select
+                  id="case-selector"
+                  className="field-select"
+                  value={activeCaseId ?? incident.id}
+                  onChange={(e) => onSelectCase(e.target.value)}
+                >
+                  {cases.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title} ({c.messageIds.length}{' '}
+                      {c.messageIds.length === 1 ? 'msg' : 'msgs'}
+                      {c.isSimulated ? ', Simulated' : ''})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {onCreateNewCase && !creatingCase && (
+              <button
+                type="button"
+                className="btn btn-quiet btn-sm"
+                onClick={() => {
+                  setNewCaseTitle('');
+                  setCreatingCase(true);
+                }}
+              >
+                New case
+              </button>
+            )}
+          </div>
+
+          {onCreateNewCase && creatingCase && (
+            <form
+              className="mt-3"
+              role="group"
+              aria-label="Create a new case"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const cleaned = newCaseTitle.trim();
+                if (!cleaned) {
+                  return;
+                }
+                setCreatingCase(false);
+                setNewCaseTitle('');
+                onCreateNewCase(cleaned);
+              }}
+            >
+              <div className="flex flex-wrap items-end gap-3">
+                <div
+                  className="filter-field"
+                  style={{ flex: '1 1 240px', maxWidth: '420px' }}
+                >
+                  <label htmlFor="case-new-title" className="filter-label">
+                    New case title
+                  </label>
+                  <input
+                    id="case-new-title"
+                    type="text"
+                    className="field-input"
+                    value={newCaseTitle}
+                    onChange={(e) => setNewCaseTitle(e.target.value)}
+                    placeholder="e.g. Late-night messages"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    disabled={!newCaseTitle.trim()}
+                  >
+                    Create case
+                  </button>
+                  <button
+                    ref={cancelNewCaseBtnRef}
+                    type="button"
+                    className="btn btn-quiet btn-sm"
+                    onClick={() => {
+                      setCreatingCase(false);
+                      setNewCaseTitle('');
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
 
       {loadState === 'loading' && (
         <VyraLoader
@@ -845,17 +1030,16 @@ export function CaseScreen({
                             )}`}
                             lang={htmlLangForLanguage(selectedMessage.language)}
                           />
+                          {selectedMedia.map((item) => (
+                            <AttachmentCard
+                              key={item.id}
+                              item={item}
+                              resetEpoch={maskResetEpoch}
+                            />
+                          ))}
                         </>
                       );
                     })()}
-
-                    {selectedMedia.map((item) => (
-                      <AttachmentCard
-                        key={item.id}
-                        item={item}
-                        resetEpoch={maskResetEpoch}
-                      />
-                    ))}
 
                     <div className="case-reader-meta">
                       <span className="case-reader-times">
@@ -1058,20 +1242,56 @@ export function CaseScreen({
                   </p>
                 ) : (
                   <ul className="case-plain-list">
-                    {referencedMedia.map(({ item, attachedByCount }) => (
-                      <li key={item.id}>
-                        <div style={{ fontWeight: 700 }}>
-                          {item.placeholderLabel}
-                        </div>
-                        <div className="thread-subline">
-                          {item.fileName} · Attached in {attachedByCount}{' '}
-                          {attachedByCount === 1
-                            ? 'account thread'
-                            : 'account threads'}{' '}
-                          · No file fingerprint yet
-                        </div>
-                      </li>
-                    ))}
+                    {referencedMedia.map(({ item, attachedByCount, isHeld }) => {
+                      const trimmedName =
+                        typeof item.fileName === 'string'
+                          ? item.fileName.trim()
+                          : '';
+                      const displayFileName =
+                        trimmedName.length > 0 ? trimmedName : 'Unnamed image';
+                      const pHash = perceptualHashes?.[item.id]?.hash ?? item.perceptualHash;
+                      const reuseCount = imageReuseMatches?.[item.id]?.length ?? 0;
+                      const manipCheck = manipulationChecks?.[item.id] ?? null;
+                      return (
+                        <li key={item.id}>
+                          <div style={{ fontWeight: 700 }}>
+                            {isHeld
+                              ? 'Held image (Protected View)'
+                              : item.placeholderLabel}
+                          </div>
+                          <div className="thread-subline">
+                            {isHeld
+                              ? 'Filename hidden in Protected View'
+                              : displayFileName}{' '}
+                            ·{' '}
+                            {attachedByCount > 0
+                              ? `Attached in ${attachedByCount} ${
+                                  attachedByCount === 1
+                                    ? 'account thread'
+                                    : 'account threads'
+                                }`
+                              : 'Attached directly to this case'}{' '}
+                            ·{' '}
+                            {item.sha256
+                              ? `SHA-256: ${item.sha256.slice(0, 10)}…${item.sha256.slice(-4)}`
+                              : 'No file fingerprint yet'}
+                          </div>
+                          {(pHash || reuseCount > 0 || manipCheck) && (
+                            <div className="thread-subline mt-1">
+                              {pHash ? `dHash: ${pHash}` : ''}
+                              {pHash && (reuseCount > 0 || manipCheck) ? ' · ' : ''}
+                              {reuseCount > 0
+                                ? `${reuseCount} reuse lead${reuseCount === 1 ? '' : 's'} (not proof)`
+                                : ''}
+                              {reuseCount > 0 && manipCheck ? ' · ' : ''}
+                              {manipCheck
+                                ? `Manipulation check: ${MANIPULATION_VERDICT_LABELS[manipCheck.verdict]} (heuristic, not proof)`
+                                : ''}
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </div>
@@ -1104,6 +1324,15 @@ export function CaseScreen({
                     onClick={onOpenComplaintHelper}
                   >
                     Open complaint helper
+                  </button>
+                )}
+                {onOpenEvidence && (
+                  <button
+                    type="button"
+                    className="btn btn-quiet btn-sm"
+                    onClick={onOpenEvidence}
+                  >
+                    Open evidence &amp; 3D chain
                   </button>
                 )}
                 {onOpenAiReview && (

@@ -1,7 +1,23 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type LazyExoticComponent,
+} from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { AppShell } from './components/AppShell';
+import { ScreenErrorBoundary } from './components/ScreenErrorBoundary';
+import { OfflineBanner } from './components/OfflineBanner';
 import { VyraLoader } from './components/VyraLoader';
+import {
+  registerServiceWorker,
+  type ServiceWorkerController,
+} from './offline/registerServiceWorker';
+import { useOfflineStatus } from './offline/useOfflineStatus';
 import {
   FlyingPlaneController,
   type FlyingPlaneHandle,
@@ -12,10 +28,32 @@ import {
   DEMO_MEDIA,
   DEMO_MESSAGES,
 } from './data/demoData';
-import type { Account, EvidenceRecord, Incident, Message, ScreenId } from './types/domain';
+import type {
+  Account,
+  EvidenceRecord,
+  Incident,
+  MediaItem,
+  Message,
+  ScreenId,
+} from './types/domain';
 import { RuleDetectionClient } from './detection/workerClient';
+import { reconcileRuleAndAiFindings } from './detection/aiCooperation';
+import type {
+  AiRuntimeKind,
+  AiSignalFinding,
+  OnDeviceAiStatus,
+} from './detection/aiSignal';
+import { MlWorkerClient } from './detection/mlWorkerClient';
 import type { MessageDetectionResult } from './detection/types';
 import { computeAccountLinks } from './linking/accountLinker';
+import {
+  buildImageReuseMap,
+  toRealImageHashRecords,
+  tryComputeBlobDHash,
+} from './linking/imageReuse';
+import type { StoredManipulationCheck } from './media/imageForensics';
+import { tryAnalyseImageManipulation } from './media/imageManipulationClient';
+import type { AccountLink } from './linking/types';
 import {
   appendChainEntry,
   hashBytes,
@@ -33,20 +71,52 @@ import type { DeviceSigningKeyPair } from './crypto/signing';
 import { verifyStoredChainAgainstSummary } from './crypto/signedSummary';
 import { createWriteQueue } from './crypto/writeQueue';
 import {
+  buildPersistedCaseState,
   commitCaseWriteTransaction,
+  encryptMediaBlobRow,
+  getCaseLiveSnapshots,
+  getRawEncryptedMediaBlob,
   initializeVault,
+  isPersistableNonSimulatedAccount,
+  isPersistableNonSimulatedMessage,
   isVaultInitialized,
+  listEncryptedMediaBlobIdsForCase,
+  loadAndVerifyEncryptedMediaBlob,
   loadEncryptedCaseState,
   loadEncryptedChainEntries,
   loadLatestReceipt,
   loadSignedSummary,
+  normalizePersistedCaseState,
+  pruneUnreferencedSnapshots,
   resetLocalVault,
+  resolveMessageProvenance,
   saveEncryptedCaseState,
   saveLatestReceipt,
+  toPersistedLiveAccountSnapshot,
+  toPersistedLiveMessageSnapshot,
   unlockVault,
+  type EncryptedMediaBlobRow,
+  type PersistedCaseState,
+  type PersistedLiveAccountSnapshot,
+  type PersistedLiveMessageSnapshot,
   type StoredReceiptRow,
 } from './storage/evidenceDb';
 import { requestChainTimestamp } from './services/timestampClient';
+import {
+  fetchTelegramImageBytes,
+  fetchTelegramRelayStatus,
+  mapTelegramMessageToDomain,
+  pollTelegramMessages,
+  type TelegramImageAttachmentMeta,
+} from './services/telegramClient';
+import type { LiveImagePreviewState } from './components/AttachmentCard';
+import {
+  ImageSafetyError,
+  MAX_IMAGE_BYTES,
+  detectImageMimeFromBytes,
+  reencodeImageForPreview,
+} from './utils/imageSafety';
+import { importChatExportFile } from './utils/chatExportImport';
 import { IntroScreen } from './screens/IntroScreen';
 import {
   INITIAL_INBOX_VIEW_STATE,
@@ -54,17 +124,78 @@ import {
   type InboxViewState,
   type NewDemoMessageDraft,
 } from './screens/InboxScreen';
-import { CaseScreen } from './screens/CaseScreen';
-import { EvidenceScreen } from './screens/EvidenceScreen';
-import { VerifierScreen } from './screens/VerifierScreen';
-import {
-  ComplaintScreen,
-  type ComplaintDraftState,
-} from './screens/ComplaintScreen';
-import { AttackGraphScreen } from './screens/AttackGraphScreen';
-import { AiReviewScreen } from './screens/AiReviewScreen';
-import { DemoScreen } from './screens/DemoScreen';
-import { AuthScreen } from './auth/AuthScreen';
+import type { StoredMediaPreviewState } from './screens/EvidenceScreen';
+import type { ComplaintDraftState } from './screens/ComplaintScreen';
+
+const LAZY_SCREEN_LOADERS = {
+  case: () =>
+    import('./screens/CaseScreen').then((m) => ({ default: m.CaseScreen })),
+  evidence: () =>
+    import('./screens/EvidenceScreen').then((m) => ({
+      default: m.EvidenceScreen,
+    })),
+  verify: () =>
+    import('./screens/VerifierScreen').then((m) => ({
+      default: m.VerifierScreen,
+    })),
+  complaint: () =>
+    import('./screens/ComplaintScreen').then((m) => ({
+      default: m.ComplaintScreen,
+    })),
+  graph: () =>
+    import('./screens/AttackGraphScreen').then((m) => ({
+      default: m.AttackGraphScreen,
+    })),
+  'ai-review': () =>
+    import('./screens/AiReviewScreen').then((m) => ({
+      default: m.AiReviewScreen,
+    })),
+  demo: () =>
+    import('./screens/DemoScreen').then((m) => ({ default: m.DemoScreen })),
+  auth: () =>
+    import('./auth/AuthScreen').then((m) => ({ default: m.AuthScreen })),
+} as const;
+
+type LazySecondaryView = Exclude<keyof typeof LAZY_SCREEN_LOADERS, 'auth'>;
+
+function isLazySecondaryView(view: AppView): view is LazySecondaryView {
+  return (
+    view === 'case' ||
+    view === 'evidence' ||
+    view === 'verify' ||
+    view === 'complaint' ||
+    view === 'graph' ||
+    view === 'ai-review' ||
+    view === 'demo'
+  );
+}
+
+const lazyScreenCache = new Map<
+  keyof typeof LAZY_SCREEN_LOADERS,
+  LazyExoticComponent<ComponentType<any>>
+>();
+
+function getOrCreateLazyScreen(
+  key: keyof typeof LAZY_SCREEN_LOADERS
+): LazyExoticComponent<ComponentType<any>> {
+  const existing = lazyScreenCache.get(key);
+  if (existing) {
+    return existing;
+  }
+  const loader = LAZY_SCREEN_LOADERS[key] as () => Promise<{
+    default: ComponentType<any>;
+  }>;
+  const created = lazy(loader);
+  lazyScreenCache.set(key, created);
+  return created;
+}
+
+function resetLazyScreen(key: keyof typeof LAZY_SCREEN_LOADERS): void {
+  const loader = LAZY_SCREEN_LOADERS[key] as () => Promise<{
+    default: ComponentType<any>;
+  }>;
+  lazyScreenCache.set(key, lazy(loader));
+}
 import { firebaseAuth, isFirebaseConfigured } from './auth/firebase';
 import {
   INITIAL_COMPLAINT_OPTIONS,
@@ -109,18 +240,16 @@ interface AuthenticatedAppProps extends AppProps {
   requestedView: AppView | null;
 }
 
-interface AttachedMediaMap {
-  [id: string]: {
-    fileName: string;
-    sizeBytes: number;
-    sha256: string;
-    attachedAt: string;
-  };
-}
+type AttachedMediaMap = PersistedCaseState['attachedMediaHashes'];
 
 interface CaseMutationPlan {
   nextIncident: Incident;
   nextAttached: AttachedMediaMap;
+  nextCases?: Incident[];
+  nextActiveCaseId?: string;
+  nextSavedLiveMessages?: Record<string, PersistedLiveMessageSnapshot>;
+  nextSavedLiveAccounts?: Record<string, PersistedLiveAccountSnapshot>;
+  encryptedMediaBlob?: EncryptedMediaBlobRow;
   appendDraft?: {
     entryType: Exclude<ChainEntryType, 'update_note'>;
     targetId: string;
@@ -212,7 +341,8 @@ function buildEvidenceRecordsFromIncident(
         mediaHashes,
         verificationState: null,
         timestampReceiptState: null,
-        isSimulated: true,
+        isSimulated: msg.isSimulated,
+        provenanceLevel: resolveMessageProvenance(msg),
       };
     })
     .filter((rec): rec is EvidenceRecord => rec !== null);
@@ -236,26 +366,30 @@ function buildEvidenceRecordsFromIncident(
         verificationState: null,
         timestampReceiptState: null,
         isSimulated: true,
+        provenanceLevel: 'SIMULATED_CAPTURE',
       };
     })
     .filter((rec): rec is EvidenceRecord => rec !== null);
 
   const realAttachedRecords: EvidenceRecord[] = Object.entries(
     attachedMediaHashes
-  ).map(([id, info]) => ({
-    id,
-    incidentId: incident.id,
-    sourceType: 'media',
-    sourceId: id,
-    claimedAt: info.attachedAt,
-    importedAt: info.attachedAt,
-    recordHash: null,
-    previousHash: null,
-    mediaHashes: { [info.fileName]: info.sha256 },
-    verificationState: null,
-    timestampReceiptState: null,
-    isSimulated: false,
-  }));
+  )
+    .filter(([, info]) => !info.incidentId || info.incidentId === incident.id)
+    .map(([id, info]) => ({
+      id,
+      incidentId: incident.id,
+      sourceType: 'media',
+      sourceId: id,
+      claimedAt: info.attachedAt,
+      importedAt: info.attachedAt,
+      recordHash: null,
+      previousHash: null,
+      mediaHashes: { [info.fileName]: info.sha256 },
+      verificationState: null,
+      timestampReceiptState: null,
+      isSimulated: false,
+      provenanceLevel: info.provenanceLevel ?? 'USER_SUBMITTED',
+    }));
 
   return [...messageRecords, ...mediaRecords, ...realAttachedRecords];
 }
@@ -329,19 +463,116 @@ function AuthenticatedApp({
     return 'intro';
   });
   const [isLight, setIsLight] = useState(false);
+  const [lazyVersions, setLazyVersions] = useState<
+    Partial<Record<LazySecondaryView, number>>
+  >({});
+
+  function handleRetryLazyScreen(key: LazySecondaryView) {
+    resetLazyScreen(key);
+    setLazyVersions((prev) => ({ ...prev, [key]: (prev[key] ?? 0) + 1 }));
+  }
+
+  const activeLazyView = isLazySecondaryView(view) ? view : null;
+  const activeLazyVersion = activeLazyView
+    ? (lazyVersions[activeLazyView] ?? 0)
+    : 0;
+  const CaseScreen = getOrCreateLazyScreen('case');
+  const EvidenceScreen = getOrCreateLazyScreen('evidence');
+  const VerifierScreen = getOrCreateLazyScreen('verify');
+  const ComplaintScreen = getOrCreateLazyScreen('complaint');
+  const AttackGraphScreen = getOrCreateLazyScreen('graph');
+  const AiReviewScreen = getOrCreateLazyScreen('ai-review');
+  const DemoScreen = getOrCreateLazyScreen('demo');
   const [showOpeningLoader, setShowOpeningLoader] = useState(
     () => import.meta.env.MODE !== 'test'
   );
   const [openingSceneReady, setOpeningSceneReady] = useState(false);
-  const [incident, setIncident] = useState<Incident>(() => DEMO_INCIDENTS[0]!);
+  const [cases, setCases] = useState<Incident[]>(() => [DEMO_INCIDENTS[0]!]);
+  const [activeCaseId, setActiveCaseId] = useState<string>(
+    () => DEMO_INCIDENTS[0]!.id
+  );
+  const [savedLiveMessages, setSavedLiveMessages] = useState<
+    Record<string, PersistedLiveMessageSnapshot>
+  >({});
+  const [savedLiveAccounts, setSavedLiveAccounts] = useState<
+    Record<string, PersistedLiveAccountSnapshot>
+  >({});
+  const incident = useMemo(
+    () => cases.find((c) => c.id === activeCaseId) ?? cases[0] ?? DEMO_INCIDENTS[0]!,
+    [cases, activeCaseId]
+  );
   const [inboxViewState, setInboxViewState] = useState<InboxViewState>(
     INITIAL_INBOX_VIEW_STATE
   );
   const [undoState, setUndoState] = useState<UndoState | null>(null);
   const [inboxMessages, setInboxMessages] = useState<Message[]>(DEMO_MESSAGES);
+  const [importedChatMessages, setImportedChatMessages] = useState<Message[]>([]);
+  const [importedChatAccounts, setImportedChatAccounts] = useState<Account[]>([]);
+  const [chatImportBusy, setChatImportBusy] = useState(false);
+  const [chatImportError, setChatImportError] = useState<string | null>(null);
+  const [chatImportStatus, setChatImportStatus] = useState<string | null>(null);
+  const [chatImportWarnings, setChatImportWarnings] = useState<string[]>([]);
   const [detectionResults, setDetectionResults] = useState<
     Map<string, MessageDetectionResult>
   >(() => new Map());
+  const mlClientRef = useRef<MlWorkerClient | null>(null);
+  const [mlStatus, setMlStatus] = useState<OnDeviceAiStatus>('not_downloaded');
+  const [mlRuntime, setMlRuntime] = useState<AiRuntimeKind>('none');
+  const [mlProgress, setMlProgress] = useState(0);
+  const [mlError, setMlError] = useState<string | null>(null);
+  const [mlLastLoadMs, setMlLastLoadMs] = useState<number | null>(null);
+  const [aiFindings, setAiFindings] = useState<Record<string, AiSignalFinding>>({});
+
+  useEffect(() => {
+    return () => {
+      mlClientRef.current?.dispose();
+      mlClientRef.current = null;
+    };
+  }, []);
+
+  async function handleEnableOnDeviceAi() {
+    setMlError(null);
+    setMlProgress(0);
+    if (!mlClientRef.current) {
+      mlClientRef.current = new MlWorkerClient({
+        onStatusChange: (status, runtime) => {
+          setMlStatus(status);
+          setMlRuntime(runtime);
+        },
+      });
+    }
+    const res = await mlClientRef.current.load({
+      preferWebGpu: true,
+      onProgress: (p) => {
+        if (p.progress > 0) {
+          setMlProgress(p.progress);
+        }
+      },
+    });
+    if (res.ok) {
+      setMlLastLoadMs(res.loadMs ?? null);
+      setMlProgress(100);
+    } else if (res.error && mlClientRef.current.getStatus() === 'error') {
+      setMlError(res.error);
+    }
+  }
+
+  function handleCancelOnDeviceAi() {
+    mlClientRef.current?.cancelLoad();
+    setMlProgress(0);
+    setMlError(null);
+  }
+
+  function handleDisableOnDeviceAi() {
+    mlClientRef.current?.dispose();
+    mlClientRef.current = null;
+    setAiFindings({});
+    setMlProgress(0);
+    setMlLastLoadMs(null);
+    setMlError(null);
+    setMlStatus('not_downloaded');
+    setMlRuntime('none');
+  }
   const [detectionMeta, setDetectionMeta] = useState<{
     runtime: 'web_worker' | 'fallback';
     totalMs: number;
@@ -352,6 +583,24 @@ function AuthenticatedApp({
   );
   const [maskResetEpoch, setMaskResetEpoch] = useState(0);
   const [quickHidden, setQuickHidden] = useState(false);
+  const isOnline = useOfflineStatus();
+  const [swUpdateAvailable, setSwUpdateAvailable] = useState(false);
+  const swControllerRef = useRef<ServiceWorkerController | null>(null);
+
+  useEffect(() => {
+    const controller = registerServiceWorker({
+      onStatusChange: (status) => {
+        if (status === 'update_available') {
+          setSwUpdateAvailable(true);
+        }
+      },
+    });
+    swControllerRef.current = controller;
+    return () => {
+      controller.dispose();
+      swControllerRef.current = null;
+    };
+  }, []);
   const [complaintOptions, setComplaintOptions] = useState<ComplaintOptions>(
     INITIAL_COMPLAINT_OPTIONS
   );
@@ -364,6 +613,59 @@ function AuthenticatedApp({
   const [demoResetEpoch, setDemoResetEpoch] = useState(0);
   const localAiTokenRef = useRef('');
   localAiTokenRef.current = localAiToken;
+
+  // Live Telegram test-bot relay state (memory only; never stored in browser storage)
+  const [telegramToken, setTelegramToken] = useState('');
+  const [telegramConnected, setTelegramConnected] = useState(false);
+  const [telegramBusy, setTelegramBusy] = useState(false);
+  const [telegramError, setTelegramError] = useState<string | null>(null);
+  const [telegramJoinLink, setTelegramJoinLink] = useState<string | null>(null);
+  const [telegramBotUsername, setTelegramBotUsername] = useState<string | null>(
+    null
+  );
+  const [liveMessages, setLiveMessages] = useState<Message[]>([]);
+  const [liveAccounts, setLiveAccounts] = useState<Account[]>([]);
+  const [liveMediaItems, setLiveMediaItems] = useState<MediaItem[]>([]);
+  const [liveMediaMeta, setLiveMediaMeta] = useState<
+    Record<string, TelegramImageAttachmentMeta>
+  >({});
+  const [liveMediaPreviews, setLiveMediaPreviews] = useState<
+    Record<string, LiveImagePreviewState>
+  >({});
+  const [importingMediaId, setImportingMediaId] = useState<string | null>(null);
+  const importingMediaIdsRef = useRef<Set<string>>(new Set());
+  const [liveMediaImportErrors, setLiveMediaImportErrors] = useState<
+    Record<string, string>
+  >({});
+  const [availableEncryptedMediaIds, setAvailableEncryptedMediaIds] = useState<
+    Set<string>
+  >(() => new Set());
+  const [storedMediaPreviews, setStoredMediaPreviews] = useState<
+    Record<string, StoredMediaPreviewState>
+  >({});
+
+  function clearStoredMediaPreviews() {
+    setStoredMediaPreviews((prev) => {
+      for (const entry of Object.values(prev)) {
+        if (entry?.dataUrl?.startsWith('blob:')) {
+          URL.revokeObjectURL(entry.dataUrl);
+        }
+      }
+      return {};
+    });
+  }
+
+  useEffect(() => {
+    return () => {
+      clearStoredMediaPreviews();
+    };
+  }, []);
+  const [dismissedLeadIds, setDismissedLeadIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const telegramTokenRef = useRef('');
+  const telegramAfterUpdateIdRef = useRef(0);
+  telegramTokenRef.current = telegramToken;
   const detectionClientRef = useRef<RuleDetectionClient | null>(null);
   const inboxMessagesRef = useRef<Message[]>(inboxMessages);
   const detectionResultsRef =
@@ -386,6 +688,22 @@ function AuthenticatedApp({
     initialVaultState ? initialVaultState.exists : false
   );
   const [vaultKey, setVaultKey] = useState<CryptoKey | null>(null);
+  useEffect(() => {
+    if (!vaultKey) {
+      setAvailableEncryptedMediaIds(new Set());
+      clearStoredMediaPreviews();
+      return;
+    }
+    let cancelled = false;
+    void listEncryptedMediaBlobIdsForCase(activeCaseId).then((ids) => {
+      if (!cancelled) {
+        setAvailableEncryptedMediaIds(ids);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [vaultKey, activeCaseId]);
   const [signingKeyPair, setSigningKeyPair] =
     useState<DeviceSigningKeyPair | null>(null);
   const [vaultIntegrityFailed, setVaultIntegrityFailed] = useState(false);
@@ -403,6 +721,12 @@ function AuthenticatedApp({
   // Refs hold the latest committed state so queued tasks never compute from stale click closures
   const writeQueueRef = useRef(createWriteQueue());
   const sealedEntriesRef = useRef<SealedEvidenceEntry[]>([]);
+  const casesRef = useRef<Incident[]>(cases);
+  const activeCaseIdRef = useRef<string>(activeCaseId);
+  const savedLiveMessagesRef =
+    useRef<Record<string, PersistedLiveMessageSnapshot>>(savedLiveMessages);
+  const savedLiveAccountsRef =
+    useRef<Record<string, PersistedLiveAccountSnapshot>>(savedLiveAccounts);
   const incidentRef = useRef<Incident>(incident);
   const attachedRef = useRef<AttachedMediaMap>(attachedMediaHashes);
   const vaultKeyRef = useRef<CryptoKey | null>(vaultKey);
@@ -410,6 +734,10 @@ function AuthenticatedApp({
   const vaultIntegrityFailedRef = useRef<boolean>(vaultIntegrityFailed);
 
   sealedEntriesRef.current = sealedEntries;
+  casesRef.current = cases;
+  activeCaseIdRef.current = activeCaseId;
+  savedLiveMessagesRef.current = savedLiveMessages;
+  savedLiveAccountsRef.current = savedLiveAccounts;
   incidentRef.current = incident;
   attachedRef.current = attachedMediaHashes;
   vaultKeyRef.current = vaultKey;
@@ -513,6 +841,50 @@ function AuthenticatedApp({
     };
   }, []);
 
+  // Visible unsaved live messages require an active authenticated relay token in memory.
+  const visibleLiveMessages = useMemo(
+    () =>
+      telegramConnected && telegramToken.trim().length > 0 ? liveMessages : [],
+    [telegramConnected, telegramToken, liveMessages]
+  );
+
+  const visibleLiveAccounts = useMemo(
+    () =>
+      telegramConnected && telegramToken.trim().length > 0 ? liveAccounts : [],
+    [telegramConnected, telegramToken, liveAccounts]
+  );
+
+  // Saved live snapshots are scoped strictly to the active case and cleared while locked.
+  const activeCaseSnapshots = useMemo(
+    () => getCaseLiveSnapshots(savedLiveMessages, savedLiveAccounts, incident),
+    [savedLiveMessages, savedLiveAccounts, incident]
+  );
+
+  const combinedMessages = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: Message[] = [];
+    for (const msg of [
+      ...inboxMessages,
+      ...activeCaseSnapshots.messages,
+      ...importedChatMessages,
+      ...visibleLiveMessages,
+    ]) {
+      if (!seen.has(msg.id)) {
+        seen.add(msg.id);
+        merged.push(msg);
+      }
+    }
+    return merged;
+  }, [
+    inboxMessages,
+    activeCaseSnapshots.messages,
+    importedChatMessages,
+    visibleLiveMessages,
+  ]);
+
+  const combinedMessagesRef = useRef<Message[]>(combinedMessages);
+  combinedMessagesRef.current = combinedMessages;
+
   useEffect(() => {
     const client = detectionClientRef.current;
     if (!client) {
@@ -520,7 +892,7 @@ function AuthenticatedApp({
     }
     let cancelled = false;
     setDetectionMeta((prev) => ({ ...prev, busy: true }));
-    void client.analyze(inboxMessages).then((batch) => {
+    void client.analyze(combinedMessages).then((batch) => {
       if (cancelled) {
         return;
       }
@@ -534,20 +906,85 @@ function AuthenticatedApp({
     return () => {
       cancelled = true;
     };
-  }, [inboxMessages]);
+  }, [combinedMessages]);
+
+  useEffect(() => {
+    const client = mlClientRef.current;
+    if (!client || mlStatus !== 'ready') {
+      return;
+    }
+    const incoming = combinedMessages
+      .filter((m) => m.direction === 'incoming' && m.text.trim().length > 0)
+      .map((m) => ({ id: m.id, text: m.text }));
+    if (incoming.length === 0) {
+      return;
+    }
+    let cancelled = false;
+    void client.scoreBatch(incoming).then((batch) => {
+      if (!cancelled) {
+        setAiFindings(batch);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [combinedMessages, mlStatus]);
+
+  const reconciledDetectionResults = useMemo(() => {
+    if (mlStatus !== 'ready' || Object.keys(aiFindings).length === 0) {
+      return detectionResults;
+    }
+    const msgById = new Map(combinedMessages.map((m) => [m.id, m]));
+    const next = new Map<string, MessageDetectionResult>();
+    for (const [id, ruleResult] of detectionResults) {
+      const finding = aiFindings[id];
+      if (!finding) {
+        next.set(id, ruleResult);
+        continue;
+      }
+      const msgText = msgById.get(id)?.text;
+      next.set(id, reconcileRuleAndAiFindings(ruleResult, finding, msgText).result);
+    }
+    return next;
+  }, [detectionResults, aiFindings, mlStatus, combinedMessages]);
 
   const allAccounts = useMemo(() => {
-    const needsTestSender = inboxMessages.some(
+    const needsTestSender = combinedMessages.some(
       (m) => m.accountId === TEST_SENDER_ACCOUNT.id
     );
-    return needsTestSender
+    const base = needsTestSender
       ? [...DEMO_ACCOUNTS, TEST_SENDER_ACCOUNT]
       : DEMO_ACCOUNTS;
-  }, [inboxMessages]);
+    const extras = [
+      ...activeCaseSnapshots.accounts,
+      ...importedChatAccounts,
+      ...visibleLiveAccounts,
+    ];
+    if (extras.length === 0) {
+      return base;
+    }
+    const existingIds = new Set(base.map((a) => a.id));
+    const uniqueExtras: Account[] = [];
+    for (const acc of extras) {
+      if (!existingIds.has(acc.id)) {
+        existingIds.add(acc.id);
+        uniqueExtras.push(acc);
+      }
+    }
+    return [...base, ...uniqueExtras];
+  }, [
+    combinedMessages,
+    activeCaseSnapshots.accounts,
+    importedChatAccounts,
+    visibleLiveAccounts,
+  ]);
+
+  const allAccountsRef = useRef<Account[]>(allAccounts);
+  allAccountsRef.current = allAccounts;
 
   const threadCount = useMemo(
-    () => new Set(inboxMessages.map((m) => m.threadId)).size,
-    [inboxMessages]
+    () => new Set(combinedMessages.map((m) => m.threadId)).size,
+    [combinedMessages]
   );
 
   const evidenceRecords = useMemo(
@@ -555,21 +992,138 @@ function AuthenticatedApp({
       buildEvidenceRecordsFromIncident(
         incident,
         attachedMediaHashes,
-        inboxMessages
+        combinedMessages
       ),
-    [incident, attachedMediaHashes, inboxMessages]
+    [incident, attachedMediaHashes, combinedMessages]
   );
+
+  const realImageHashes = useMemo(
+    () => toRealImageHashRecords(attachedMediaHashes),
+    [attachedMediaHashes]
+  );
+
+  // Combine placeholder demo media, active Telegram media, and real persisted
+  // uploads scoped to the active case so Case, Evidence, and Attack Graph share
+  // one consistent media list.
+  const caseMediaItems = useMemo<MediaItem[]>(() => {
+    const byId = new Map<string, MediaItem>();
+    for (const item of DEMO_MEDIA) {
+      byId.set(item.id, item);
+    }
+    if (telegramConnected && telegramToken.trim().length > 0) {
+      for (const item of liveMediaItems) {
+        byId.set(item.id, item);
+      }
+    }
+    for (const [id, info] of Object.entries(attachedMediaHashes)) {
+      if (info.incidentId && info.incidentId !== incident.id) {
+        continue;
+      }
+      if (!byId.has(id)) {
+        byId.set(id, {
+          id,
+          fileName: info.fileName,
+          mimeType: 'image/*',
+          sizeBytes: info.sizeBytes,
+          width: 0,
+          height: 0,
+          placeholderLabel:
+            info.provenanceLevel === 'IMPORTED_EXPORT'
+              ? 'Imported image evidence'
+              : 'Uploaded image evidence',
+          description: 'Real image attached locally to this case.',
+          createdAt: info.attachedAt,
+          sha256: info.sha256,
+          perceptualHash: info.perceptualHash ?? null,
+          manipulationResult: null,
+          isSimulated: false,
+        });
+      }
+    }
+    return Array.from(byId.values());
+  }, [
+    telegramConnected,
+    telegramToken,
+    liveMediaItems,
+    attachedMediaHashes,
+    incident.id,
+  ]);
+
+  const perceptualHashes = useMemo(() => {
+    const out: Record<string, { hash: string | null; error: string | null }> =
+      {};
+    for (const [id, entry] of Object.entries(attachedMediaHashes)) {
+      out[id] = {
+        hash: entry.perceptualHash ?? null,
+        error: entry.perceptualHashError ?? null,
+      };
+    }
+    return out;
+  }, [attachedMediaHashes]);
+
+  const imageReuseMatches = useMemo(
+    () =>
+      buildImageReuseMap(attachedMediaHashes, {
+        cases,
+        messages: combinedMessages,
+        detectionResults,
+        releasedMessageIds,
+      }),
+    [
+      attachedMediaHashes,
+      cases,
+      combinedMessages,
+      detectionResults,
+      releasedMessageIds,
+    ]
+  );
+
+  const manipulationChecks = useMemo(() => {
+    const out: Record<string, StoredManipulationCheck | null> = {};
+    for (const [id, entry] of Object.entries(attachedMediaHashes)) {
+      out[id] = entry.manipulationCheck ?? null;
+    }
+    return out;
+  }, [attachedMediaHashes]);
 
   const accountLinks = useMemo(() => {
     const savedSet = new Set(incident.messageIds);
-    const savedMessages = inboxMessages.filter((m) => savedSet.has(m.id));
+    const savedMessages = combinedMessages.filter((m) => savedSet.has(m.id));
     return computeAccountLinks(
       savedMessages,
-      DEMO_MEDIA,
-      detectionResults,
-      releasedMessageIds
+      caseMediaItems,
+      reconciledDetectionResults,
+      releasedMessageIds,
+      { realImageHashes }
     );
-  }, [incident.messageIds, inboxMessages, detectionResults, releasedMessageIds]);
+  }, [
+    incident.messageIds,
+    combinedMessages,
+    caseMediaItems,
+    reconciledDetectionResults,
+    releasedMessageIds,
+    realImageHashes,
+  ]);
+
+  // Inbox possible-connections leads: computed on device across visible messages,
+  // preserving Live/Simulated isolation and hiding dismissed leads in memory only.
+  const inboxLeads = useMemo(() => {
+    const allLeads = computeAccountLinks(
+      combinedMessages,
+      caseMediaItems,
+      reconciledDetectionResults,
+      releasedMessageIds,
+      { realImageHashes }
+    );
+    return allLeads.filter((lead) => !dismissedLeadIds.has(lead.id));
+  }, [
+    combinedMessages,
+    caseMediaItems,
+    reconciledDetectionResults,
+    releasedMessageIds,
+    dismissedLeadIds,
+    realImageHashes,
+  ]);
 
   function handleNavigate(nextView: AppView) {
     if (!PUBLIC_LOCAL_VIEWS.has(nextView) && !isAuthenticated) {
@@ -668,11 +1222,30 @@ function AuthenticatedApp({
         return false;
       }
 
+      const nextCases =
+        plan.nextCases ??
+        casesRef.current.map((c) =>
+          c.id === plan.nextIncident.id ? plan.nextIncident : c
+        );
+      const nextActiveCaseId = plan.nextActiveCaseId ?? activeCaseIdRef.current;
+      const prunedSnapshots = pruneUnreferencedSnapshots(
+        plan.nextSavedLiveMessages ?? savedLiveMessagesRef.current,
+        plan.nextSavedLiveAccounts ?? savedLiveAccountsRef.current,
+        nextCases
+      );
+
       if (!activeKey || !activePair) {
-        // No vault exists yet: update in-memory Stage 1 state only
+        // No vault exists yet: update in-memory state only
+        casesRef.current = nextCases;
+        activeCaseIdRef.current = nextActiveCaseId;
+        savedLiveMessagesRef.current = prunedSnapshots.savedLiveMessages;
+        savedLiveAccountsRef.current = prunedSnapshots.savedLiveAccounts;
         incidentRef.current = plan.nextIncident;
         attachedRef.current = plan.nextAttached;
-        setIncident(plan.nextIncident);
+        setCases(nextCases);
+        setActiveCaseId(nextActiveCaseId);
+        setSavedLiveMessages(prunedSnapshots.savedLiveMessages);
+        setSavedLiveAccounts(prunedSnapshots.savedLiveAccounts);
         setAttachedMediaHashes(plan.nextAttached);
         setUndoState({ label: plan.successLabel, restore: plan.undoAction });
         return true;
@@ -689,13 +1262,20 @@ function AuthenticatedApp({
 
         if (plan.appendDraft) {
           const permanentId = `rec-${String(currentChain.length + 1).padStart(4, '0')}`;
+          const payloadWithCase =
+            'incidentId' in plan.appendDraft.payload
+              ? plan.appendDraft.payload
+              : {
+                  ...plan.appendDraft.payload,
+                  incidentId: plan.nextIncident.id,
+                };
           const entry = await appendChainEntry(currentChain, {
             id: permanentId,
             entryType: plan.appendDraft.entryType,
             targetId: plan.appendDraft.targetId,
             claimedAt: plan.appendDraft.claimedAt,
             importedAt: new Date().toISOString(),
-            payload: plan.appendDraft.payload,
+            payload: payloadWithCase,
             mediaHashes: plan.appendDraft.mediaHashes ?? {},
           });
           newEntries = [entry];
@@ -707,23 +1287,32 @@ function AuthenticatedApp({
         await commitCaseWriteTransaction(
           activeKey,
           activePair,
-          {
-            messageIds: plan.nextIncident.messageIds,
-            userNote: plan.nextIncident.userNote,
-            updatedAt: plan.nextIncident.updatedAt,
-            attachedMediaHashes: plan.nextAttached,
-          },
+          buildPersistedCaseState(
+            nextCases,
+            nextActiveCaseId,
+            plan.nextAttached,
+            prunedSnapshots.savedLiveMessages,
+            prunedSnapshots.savedLiveAccounts
+          ),
           newEntries,
           nextChain.length,
-          latestHash
+          latestHash,
+          plan.encryptedMediaBlob
         );
 
         sealedEntriesRef.current = nextChain;
+        casesRef.current = nextCases;
+        activeCaseIdRef.current = nextActiveCaseId;
+        savedLiveMessagesRef.current = prunedSnapshots.savedLiveMessages;
+        savedLiveAccountsRef.current = prunedSnapshots.savedLiveAccounts;
         incidentRef.current = plan.nextIncident;
         attachedRef.current = plan.nextAttached;
 
         setSealedEntries(nextChain);
-        setIncident(plan.nextIncident);
+        setCases(nextCases);
+        setActiveCaseId(nextActiveCaseId);
+        setSavedLiveMessages(prunedSnapshots.savedLiveMessages);
+        setSavedLiveAccounts(prunedSnapshots.savedLiveAccounts);
         setAttachedMediaHashes(plan.nextAttached);
         if (newEntries.length > 0) {
           setVerification(
@@ -751,12 +1340,16 @@ function AuthenticatedApp({
     setVaultStatus(null);
     try {
       const { key, signingKeyPair: pair } = await initializeVault(passphrase);
-      await saveEncryptedCaseState(key, {
-        messageIds: incidentRef.current.messageIds,
-        userNote: incidentRef.current.userNote,
-        updatedAt: incidentRef.current.updatedAt,
-        attachedMediaHashes: attachedRef.current,
-      });
+      await saveEncryptedCaseState(
+        key,
+        buildPersistedCaseState(
+          casesRef.current,
+          activeCaseIdRef.current,
+          attachedRef.current,
+          savedLiveMessagesRef.current,
+          savedLiveAccountsRef.current
+        )
+      );
       vaultKeyRef.current = key;
       signingPairRef.current = pair;
       vaultIntegrityFailedRef.current = false;
@@ -806,22 +1399,42 @@ function AuthenticatedApp({
       setVaultIntegrityFailed(!check.valid);
 
       if (savedCase) {
-        const nextIncident: Incident = {
-          ...incidentRef.current,
-          messageIds: savedCase.messageIds,
-          mediaIds: deriveMediaIds(savedCase.messageIds, inboxMessagesRef.current),
-          accountIds: deriveAccountIds(
-            savedCase.messageIds,
-            inboxMessagesRef.current
-          ),
-          userNote: savedCase.userNote,
-          updatedAt: savedCase.updatedAt,
-        };
-        const nextAttached = savedCase.attachedMediaHashes ?? {};
-        incidentRef.current = nextIncident;
-        attachedRef.current = nextAttached;
-        setIncident(nextIncident);
-        setAttachedMediaHashes(nextAttached);
+        const normalized = normalizePersistedCaseState(
+          savedCase,
+          DEMO_INCIDENTS[0]!
+        );
+        const hydratedCases = normalized.cases.map((c) => {
+          const snap = getCaseLiveSnapshots(
+            normalized.savedLiveMessages,
+            normalized.savedLiveAccounts,
+            c
+          );
+          const msgs = [...inboxMessagesRef.current, ...snap.messages];
+          return {
+            ...c,
+            mediaIds: Array.from(
+              new Set([...c.mediaIds, ...deriveMediaIds(c.messageIds, msgs)])
+            ),
+            accountIds: deriveAccountIds(c.messageIds, msgs),
+          };
+        });
+        const nextActive =
+          hydratedCases.find((c) => c.id === normalized.activeCaseId) ??
+          hydratedCases[0]!;
+        casesRef.current = hydratedCases;
+        activeCaseIdRef.current = nextActive.id;
+        savedLiveMessagesRef.current = normalized.savedLiveMessages;
+        savedLiveAccountsRef.current = normalized.savedLiveAccounts;
+        incidentRef.current = nextActive;
+        attachedRef.current = normalized.attachedMediaHashes;
+        setCases(hydratedCases);
+        setActiveCaseId(nextActive.id);
+        setSavedLiveMessages(normalized.savedLiveMessages);
+        setSavedLiveAccounts(normalized.savedLiveAccounts);
+        setAttachedMediaHashes(normalized.attachedMediaHashes);
+        setAvailableEncryptedMediaIds(
+          await listEncryptedMediaBlobIdsForCase(nextActive.id)
+        );
       }
 
       if (!check.valid) {
@@ -844,10 +1457,16 @@ function AuthenticatedApp({
       vaultKeyRef.current = null;
       signingPairRef.current = null;
       sealedEntriesRef.current = [];
+      savedLiveMessagesRef.current = {};
+      savedLiveAccountsRef.current = {};
       vaultIntegrityFailedRef.current = false;
       setVaultKey(null);
       setSigningKeyPair(null);
       setSealedEntries([]);
+      setSavedLiveMessages({});
+      setSavedLiveAccounts({});
+      setAvailableEncryptedMediaIds(new Set());
+      clearStoredMediaPreviews();
       setVerification(null);
       setVaultIntegrityFailed(false);
       if (!options?.silent) {
@@ -867,16 +1486,29 @@ function AuthenticatedApp({
       vaultKeyRef.current = null;
       signingPairRef.current = null;
       sealedEntriesRef.current = [];
+      savedLiveMessagesRef.current = {};
+      savedLiveAccountsRef.current = {};
       vaultIntegrityFailedRef.current = false;
       setVaultInit(false);
       setVaultKey(null);
       setSigningKeyPair(null);
       setSealedEntries([]);
+      setSavedLiveMessages({});
+      setSavedLiveAccounts({});
+      setAvailableEncryptedMediaIds(new Set());
+      clearStoredMediaPreviews();
       setVerification(null);
       setVaultIntegrityFailed(false);
       setReceiptRow(null);
       setReceiptError(null);
       setAttachedMediaHashes({});
+      setAvailableEncryptedMediaIds(new Set());
+      setImportedChatMessages([]);
+      setImportedChatAccounts([]);
+      setChatImportError(null);
+      setChatImportStatus(null);
+      setChatImportWarnings([]);
+      clearStoredMediaPreviews();
       setVaultStatus('Local vault reset. Set a new passphrase to begin.');
     } catch {
       setVaultError('Could not reset the local vault.');
@@ -910,17 +1542,24 @@ function AuthenticatedApp({
         const currentChain = sealedEntriesRef.current;
         const workingChain = [...currentChain];
         const newEntries: SealedEvidenceEntry[] = [];
+        const activeIncidentId = incidentRef.current.id;
         const existingTargets = new Set(
           currentChain
             .filter((e) => e.entryType === 'add_message')
-            .map((e) => e.targetId)
+            .map((e) => {
+              const entryIncidentId =
+                typeof e.payload.incidentId === 'string'
+                  ? e.payload.incidentId
+                  : DEMO_INCIDENTS[0]!.id;
+              return `${entryIncidentId}::${e.targetId}`;
+            })
         );
 
         for (const msgId of incidentRef.current.messageIds) {
-          if (existingTargets.has(msgId)) {
+          if (existingTargets.has(`${activeIncidentId}::${msgId}`)) {
             continue;
           }
-          const msg = inboxMessagesRef.current.find((m) => m.id === msgId);
+          const msg = combinedMessagesRef.current.find((m) => m.id === msgId);
           if (!msg) {
             continue;
           }
@@ -935,9 +1574,11 @@ function AuthenticatedApp({
             claimedAt: msg.claimedAt,
             importedAt: msg.importedAt,
             payload: {
+              incidentId: activeIncidentId,
               accountId: msg.accountId,
               text: msg.text,
               language: msg.language,
+              provenanceLevel: resolveMessageProvenance(msg),
             },
             mediaHashes,
           });
@@ -956,12 +1597,13 @@ function AuthenticatedApp({
         await commitCaseWriteTransaction(
           key,
           pair,
-          {
-            messageIds: incidentRef.current.messageIds,
-            userNote: incidentRef.current.userNote,
-            updatedAt: incidentRef.current.updatedAt,
-            attachedMediaHashes: attachedRef.current,
-          },
+          buildPersistedCaseState(
+            casesRef.current,
+            activeCaseIdRef.current,
+            attachedRef.current,
+            savedLiveMessagesRef.current,
+            savedLiveAccountsRef.current
+          ),
           newEntries,
           workingChain.length,
           latestHash
@@ -1068,40 +1710,146 @@ function AuthenticatedApp({
     if (!ensureCanModifyCase() || !vaultKeyRef.current) {
       return;
     }
+    const activeKey = vaultKeyRef.current;
     setVaultBusy(true);
     setVaultError(null);
     try {
       const buffer = await file.arrayBuffer();
+      const rawBytes = new Uint8Array(buffer);
       const sha256 = await hashBytes(buffer);
+      const targetIncidentId = incidentRef.current.id;
+
+      // Reject duplicate exact-byte uploads already attached to the same case.
+      const existingDup = Object.entries(attachedRef.current).find(
+        ([, info]) =>
+          (!info.incidentId || info.incidentId === targetIncidentId) &&
+          info.sha256 === sha256
+      );
+      if (existingDup) {
+        setVaultStatus(
+          `This exact image is already attached to the active case as ${existingDup[0]}.`
+        );
+        return;
+      }
+
+      const detectedMime = detectImageMimeFromBytes(rawBytes);
+      const dHashResult = await tryComputeBlobDHash(file);
+      const manipulationCheck = await tryAnalyseImageManipulation(file);
       const attachedAt = new Date().toISOString();
 
+      // Collision-safe real-media ID generation.
+      let seq = Object.keys(attachedRef.current).length + 1;
+      let id = `real-media-${seq}`;
+      while (id in attachedRef.current) {
+        seq += 1;
+        id = `real-media-${seq}`;
+      }
+
+      const encryptedMediaBlob =
+        detectedMime && rawBytes.byteLength <= MAX_IMAGE_BYTES
+          ? await encryptMediaBlobRow(activeKey, {
+              id,
+              incidentId: targetIncidentId,
+              fileName: file.name,
+              mimeType: detectedMime,
+              sizeBytes: file.size,
+              sha256,
+              importedAt: attachedAt,
+              provenanceLevel: 'USER_SUBMITTED',
+              bytes: rawBytes,
+            })
+          : undefined;
+
+      let duplicateDetected = false;
       const saved = await enqueueCaseMutation((latestIncident, latestAttached) => {
-        const id = `real-media-${Object.keys(latestAttached).length + 1}`;
+        const dupInsideQueue = Object.entries(latestAttached).find(
+          ([, info]) =>
+            (!info.incidentId || info.incidentId === latestIncident.id) &&
+            info.sha256 === sha256
+        );
+        if (dupInsideQueue) {
+          duplicateDetected = true;
+          return null;
+        }
+        let nextId = id;
+        let nextSeq = seq;
+        while (nextId in latestAttached) {
+          nextSeq += 1;
+          nextId = `real-media-${nextSeq}`;
+        }
+        const blobForCase = encryptedMediaBlob
+          ? {
+              ...encryptedMediaBlob,
+              id: nextId,
+              incidentId: latestIncident.id,
+            }
+          : undefined;
+
         const nextAttached: AttachedMediaMap = {
           ...latestAttached,
-          [id]: {
+          [nextId]: {
             fileName: file.name,
             sizeBytes: file.size,
             sha256,
             attachedAt,
+            incidentId: latestIncident.id,
+            provenanceLevel: 'USER_SUBMITTED',
+            hasEncryptedBlob: Boolean(blobForCase),
+            perceptualHash: dHashResult.perceptualHash,
+            perceptualHashError: dHashResult.perceptualHashError,
+            manipulationCheck,
           },
         };
+        const nextMediaIds = latestIncident.mediaIds.includes(nextId)
+          ? latestIncident.mediaIds
+          : [...latestIncident.mediaIds, nextId];
+        const updatedIncident: Incident = {
+          ...latestIncident,
+          mediaIds: nextMediaIds,
+          updatedAt: attachedAt,
+        };
+        id = nextId;
         return {
-          nextIncident: latestIncident,
+          nextIncident: updatedIncident,
+          nextCases: casesRef.current.map((c) =>
+            c.id === updatedIncident.id ? updatedIncident : c
+          ),
+          nextActiveCaseId: updatedIncident.id,
           nextAttached,
+          encryptedMediaBlob: blobForCase,
           appendDraft: {
             entryType: 'attach_media',
-            targetId: id,
+            targetId: nextId,
             claimedAt: null,
-            payload: { fileName: file.name, sizeBytes: file.size },
+            payload: {
+              incidentId: updatedIncident.id,
+              fileName: file.name,
+              sizeBytes: file.size,
+              provenanceLevel: 'USER_SUBMITTED',
+            },
             mediaHashes: { [file.name]: sha256 },
           },
-          successLabel: `Hashed real file bytes for ${file.name} and appended to chain.`,
+          successLabel: dHashResult.perceptualHash
+            ? `Hashed real file bytes and perceptual fingerprint for ${file.name} and appended to chain.`
+            : `Hashed real file bytes for ${file.name} and appended to chain.`,
         };
       });
       if (saved) {
+        if (encryptedMediaBlob) {
+          setAvailableEncryptedMediaIds((prev) => {
+            const next = new Set(prev);
+            next.add(id);
+            return next;
+          });
+        }
         setVaultStatus(
-          `Hashed real file bytes for ${file.name} and appended to chain.`
+          dHashResult.perceptualHash
+            ? `Hashed real file bytes and perceptual fingerprint for ${file.name} and appended to chain.`
+            : `Hashed real file bytes for ${file.name} and appended to chain. ${dHashResult.perceptualHashError ?? ''}`.trim()
+        );
+      } else if (duplicateDetected) {
+        setVaultStatus(
+          `This exact image is already attached to the active case.`
         );
       }
     } catch {
@@ -1137,6 +1885,563 @@ function AuthenticatedApp({
     }));
   }
 
+  function clearTelegramSession() {
+    setTelegramConnected(false);
+    setTelegramBusy(false);
+    setTelegramToken('');
+    telegramTokenRef.current = '';
+    setTelegramJoinLink(null);
+    setTelegramBotUsername(null);
+    setTelegramError(null);
+    setLiveMessages([]);
+    setLiveAccounts([]);
+    setLiveMediaItems([]);
+    setLiveMediaMeta({});
+    setLiveMediaPreviews({});
+    setImportingMediaId(null);
+    setLiveMediaImportErrors({});
+    clearStoredMediaPreviews();
+    setDismissedLeadIds(new Set());
+    telegramAfterUpdateIdRef.current = 0;
+  }
+
+  async function handleLoadLiveImagePreview(mediaId: string) {
+    const token = telegramTokenRef.current.trim();
+    if (!token) {
+      setLiveMediaPreviews((prev) => ({
+        ...prev,
+        [mediaId]: {
+          status: 'error',
+          error: 'Connect to the local Telegram relay before loading this image.',
+        },
+      }));
+      return;
+    }
+
+    setLiveMediaPreviews((prev) => ({
+      ...prev,
+      [mediaId]: { status: 'loading' },
+    }));
+
+    const fetched = await fetchTelegramImageBytes(token, mediaId);
+    if (!fetched.ok) {
+      setLiveMediaPreviews((prev) => ({
+        ...prev,
+        [mediaId]: { status: 'error', error: fetched.error },
+      }));
+      return;
+    }
+
+    try {
+      const reencoded = await reencodeImageForPreview(
+        fetched.bytes,
+        fetched.mimeType
+      );
+      setLiveMediaPreviews((prev) => ({
+        ...prev,
+        [mediaId]: {
+          status: 'ready',
+          dataUrl: reencoded.dataUrl,
+          width: reencoded.width,
+          height: reencoded.height,
+          mimeType: reencoded.mimeType,
+        },
+      }));
+    } catch (err) {
+      setLiveMediaPreviews((prev) => ({
+        ...prev,
+        [mediaId]: {
+          status: 'error',
+          error:
+            err instanceof ImageSafetyError
+              ? err.message
+              : 'File signature matched JPEG/PNG/WebP, but this browser could not decode a re-encoded preview.',
+        },
+      }));
+    }
+  }
+
+  function handleCoverStoredMedia(mediaId: string) {
+    setStoredMediaPreviews((prev) => {
+      const existing = prev[mediaId];
+      if (existing?.dataUrl?.startsWith('blob:')) {
+        URL.revokeObjectURL(existing.dataUrl);
+      }
+      const next = { ...prev };
+      delete next[mediaId];
+      return next;
+    });
+  }
+
+  async function handleOpenStoredMedia(
+    mediaId: string,
+    expectedSha256: string | null
+  ) {
+    const key = vaultKeyRef.current;
+    if (!key) {
+      setStoredMediaPreviews((prev) => ({
+        ...prev,
+        [mediaId]: {
+          status: 'error',
+          integrityFailed: false,
+          error: 'Unlock the evidence vault to view stored images.',
+        },
+      }));
+      return;
+    }
+
+    setStoredMediaPreviews((prev) => ({
+      ...prev,
+      [mediaId]: { status: 'loading' },
+    }));
+
+    const result = await loadAndVerifyEncryptedMediaBlob(
+      key,
+      mediaId,
+      incidentRef.current.id,
+      expectedSha256
+    );
+    if (!result.ok) {
+      setStoredMediaPreviews((prev) => ({
+        ...prev,
+        [mediaId]: {
+          status: 'error',
+          integrityFailed:
+            result.reason === 'decrypt_failed' ||
+            result.reason === 'integrity_failed',
+          error: result.error,
+        },
+      }));
+      return;
+    }
+
+    try {
+      const reencoded = await reencodeImageForPreview(
+        result.bytes,
+        result.mimeType
+      );
+      if (!vaultKeyRef.current || incidentRef.current.id === '') {
+        return;
+      }
+      setStoredMediaPreviews((prev) => ({
+        ...prev,
+        [mediaId]: {
+          status: 'ready',
+          dataUrl: reencoded.dataUrl,
+          width: reencoded.width,
+          height: reencoded.height,
+          mimeType: reencoded.mimeType,
+        },
+      }));
+    } catch (err) {
+      setStoredMediaPreviews((prev) => ({
+        ...prev,
+        [mediaId]: {
+          status: 'error',
+          integrityFailed: false,
+          error:
+            err instanceof ImageSafetyError
+              ? err.message
+              : 'SHA-256 fingerprint verified, but this browser could not decode a re-encoded preview.',
+        },
+      }));
+    }
+  }
+
+  async function handleImportLiveImageToCase(mediaId: string) {
+    // Synchronous guard prevents duplicate rapid imports before React re-renders.
+    if (importingMediaIdsRef.current.has(mediaId)) {
+      return;
+    }
+    const meta = liveMediaMeta[mediaId];
+    if (!meta || meta.status !== 'available') {
+      setLiveMediaImportErrors((prev) => ({
+        ...prev,
+        [mediaId]: 'Only supported images within the 5 MiB limit can be imported.',
+      }));
+      return;
+    }
+    if (!ensureCanModifyCase() || !vaultKeyRef.current) {
+      setLiveMediaImportErrors((prev) => ({
+        ...prev,
+        [mediaId]:
+          'Unlock your encrypted evidence vault on the Evidence screen before importing an image.',
+      }));
+      return;
+    }
+    const activeKey = vaultKeyRef.current;
+    const token = telegramTokenRef.current.trim();
+    if (!token) {
+      setLiveMediaImportErrors((prev) => ({
+        ...prev,
+        [mediaId]: 'Connect to the local Telegram relay before importing an image.',
+      }));
+      return;
+    }
+
+    importingMediaIdsRef.current.add(mediaId);
+    setImportingMediaId(mediaId);
+    setLiveMediaImportErrors((prev) => {
+      const next = { ...prev };
+      delete next[mediaId];
+      return next;
+    });
+    try {
+      const fetched = await fetchTelegramImageBytes(token, mediaId);
+      if (!fetched.ok) {
+        setLiveMediaImportErrors((prev) => ({
+          ...prev,
+          [mediaId]: fetched.error,
+        }));
+        return;
+      }
+      const buffer = new ArrayBuffer(fetched.bytes.byteLength);
+      new Uint8Array(buffer).set(fetched.bytes);
+      const sha256 = await hashBytes(buffer);
+      const imageBlob = new Blob([buffer], { type: fetched.mimeType });
+      const dHashResult = await tryComputeBlobDHash(imageBlob);
+      const manipulationCheck = await tryAnalyseImageManipulation(imageBlob);
+      const nowIso = new Date().toISOString();
+      const targetIncidentId = incidentRef.current.id;
+
+      // Never overwrite an encrypted blob belonging to a different case.
+      const existingBlob = await getRawEncryptedMediaBlob(mediaId);
+      if (existingBlob && existingBlob.incidentId !== targetIncidentId) {
+        setLiveMediaImportErrors((prev) => ({
+          ...prev,
+          [mediaId]:
+            'This image is already saved in another case and will not be overwritten.',
+        }));
+        return;
+      }
+
+      const preExistingEntry = attachedRef.current[mediaId];
+      if (
+        preExistingEntry?.incidentId &&
+        preExistingEntry.incidentId !== targetIncidentId
+      ) {
+        setLiveMediaImportErrors((prev) => ({
+          ...prev,
+          [mediaId]:
+            'This image record belongs to another case and cannot be upgraded here.',
+        }));
+        return;
+      }
+
+      const isUpgradePath = Boolean(
+        preExistingEntry &&
+          (!preExistingEntry.incidentId ||
+            preExistingEntry.incidentId === targetIncidentId) &&
+          !existingBlob
+      );
+
+      if (isUpgradePath && preExistingEntry) {
+        // Strictly match the already sealed SHA-256 fingerprint before upgrading.
+        if (sha256 !== preExistingEntry.sha256) {
+          setLiveMediaImportErrors((prev) => ({
+            ...prev,
+            [mediaId]:
+              'Downloaded image does not match the saved SHA-256 fingerprint. Original record preserved.',
+          }));
+          return;
+        }
+      }
+
+      // Encrypt verified image bytes before opening the atomic IndexedDB transaction.
+      const encryptedMediaBlob = await encryptMediaBlobRow(activeKey, {
+        id: mediaId,
+        incidentId: isUpgradePath && preExistingEntry?.incidentId
+          ? preExistingEntry.incidentId
+          : targetIncidentId,
+        fileName: isUpgradePath && preExistingEntry
+          ? preExistingEntry.fileName
+          : meta.fileName,
+        mimeType: fetched.mimeType,
+        sizeBytes: isUpgradePath && preExistingEntry
+          ? preExistingEntry.sizeBytes
+          : fetched.sizeBytes,
+        sha256,
+        importedAt: isUpgradePath && preExistingEntry
+          ? preExistingEntry.attachedAt
+          : nowIso,
+        provenanceLevel: isUpgradePath && preExistingEntry?.provenanceLevel
+          ? preExistingEntry.provenanceLevel
+          : 'IMPORTED_EXPORT',
+        bytes: fetched.bytes,
+      });
+
+      let rejectionReason: string | null = null;
+      let upgradedExisting = false;
+      const saved = await enqueueCaseMutation((latestIncident, latestAttached) => {
+        const latestExisting = latestAttached[mediaId];
+        // Never touch an entry scoped to a different case.
+        if (
+          latestExisting?.incidentId &&
+          latestExisting.incidentId !== latestIncident.id
+        ) {
+          rejectionReason =
+            'This image record belongs to another case and cannot be modified here.';
+          return null;
+        }
+        // Idempotency guard: skip only if encrypted blob is already recorded for this case.
+        if (
+          latestExisting?.incidentId === latestIncident.id &&
+          latestExisting?.hasEncryptedBlob
+        ) {
+          rejectionReason = 'Image is already encrypted and saved in this case.';
+          return null;
+        }
+
+        if (latestExisting) {
+          // Legacy fingerprint-only upgrade: verify exact hash match, keep original
+          // metadata/provenance/chain untouched, and DO NOT append another attach_media entry.
+          if (sha256 !== latestExisting.sha256) {
+            rejectionReason =
+              'Downloaded image does not match the saved SHA-256 fingerprint. Original record preserved.';
+            return null;
+          }
+          upgradedExisting = true;
+          const nextAttached: AttachedMediaMap = {
+            ...latestAttached,
+            [mediaId]: {
+              ...latestExisting,
+              hasEncryptedBlob: true,
+              perceptualHash:
+                latestExisting.perceptualHash ?? dHashResult.perceptualHash,
+              perceptualHashError:
+                latestExisting.perceptualHash
+                  ? null
+                  : dHashResult.perceptualHashError,
+              manipulationCheck:
+                latestExisting.manipulationCheck ?? manipulationCheck,
+            },
+          };
+          const blobForCase =
+            encryptedMediaBlob.incidentId ===
+            (latestExisting.incidentId ?? latestIncident.id)
+              ? encryptedMediaBlob
+              : {
+                  ...encryptedMediaBlob,
+                  incidentId: latestExisting.incidentId ?? latestIncident.id,
+                };
+          return {
+            nextIncident: latestIncident,
+            nextAttached,
+            encryptedMediaBlob: blobForCase,
+            successLabel: 'Image encrypted and saved to active case.',
+          };
+        }
+
+        const blobForCase =
+          encryptedMediaBlob.incidentId === latestIncident.id
+            ? encryptedMediaBlob
+            : { ...encryptedMediaBlob, incidentId: latestIncident.id };
+        const nextAttached: AttachedMediaMap = {
+          ...latestAttached,
+          [mediaId]: {
+            fileName: meta.fileName,
+            sizeBytes: fetched.sizeBytes,
+            sha256,
+            attachedAt: nowIso,
+            incidentId: latestIncident.id,
+            provenanceLevel: 'IMPORTED_EXPORT',
+            hasEncryptedBlob: true,
+            perceptualHash: dHashResult.perceptualHash,
+            perceptualHashError: dHashResult.perceptualHashError,
+            manipulationCheck,
+          },
+        };
+        const nextMediaIds = latestIncident.mediaIds.includes(mediaId)
+          ? latestIncident.mediaIds
+          : [...latestIncident.mediaIds, mediaId];
+        const updatedIncident: Incident = {
+          ...latestIncident,
+          mediaIds: nextMediaIds,
+          updatedAt: nowIso,
+        };
+        return {
+          nextIncident: updatedIncident,
+          nextCases: casesRef.current.map((c) =>
+            c.id === updatedIncident.id ? updatedIncident : c
+          ),
+          nextActiveCaseId: updatedIncident.id,
+          nextAttached,
+          encryptedMediaBlob: blobForCase,
+          appendDraft: {
+            entryType: 'attach_media',
+            targetId: mediaId,
+            claimedAt: null,
+            payload: {
+              incidentId: updatedIncident.id,
+              fileName: meta.fileName,
+              sizeBytes: fetched.sizeBytes,
+              mimeType: fetched.mimeType,
+              provenanceLevel: 'IMPORTED_EXPORT',
+            },
+            mediaHashes: { [meta.fileName]: sha256 },
+          },
+          successLabel: 'Image encrypted and saved to active case.',
+        };
+      });
+      if (saved) {
+        setAvailableEncryptedMediaIds((prev) => {
+          const next = new Set(prev);
+          next.add(mediaId);
+          return next;
+        });
+        setVaultStatus(
+          upgradedExisting
+            ? 'Encrypted copy saved and verified against the existing fingerprint.'
+            : 'Image encrypted and saved to active case.'
+        );
+      } else {
+        setLiveMediaImportErrors((prev) => ({
+          ...prev,
+          [mediaId]:
+            rejectionReason ??
+            'Could not save the encrypted image and chain record together. Nothing was saved.',
+        }));
+      }
+    } catch {
+      setLiveMediaImportErrors((prev) => ({
+        ...prev,
+        [mediaId]:
+          'Could not encrypt and import this image into the active case. Nothing was saved.',
+      }));
+    } finally {
+      importingMediaIdsRef.current.delete(mediaId);
+      setImportingMediaId(null);
+    }
+  }
+
+  async function pollTelegramOnce(tokenOverride?: string) {
+    const activeToken = (tokenOverride ?? telegramTokenRef.current).trim();
+    if (!activeToken) {
+      return;
+    }
+    setTelegramBusy(true);
+    const result = await pollTelegramMessages(
+      activeToken,
+      telegramAfterUpdateIdRef.current
+    );
+    if (!result.ok) {
+      setTelegramError(result.error);
+      if (result.status === 401 || result.status === 403) {
+        setTelegramConnected(false);
+        setLiveMessages([]);
+        setLiveAccounts([]);
+        setLiveMediaItems([]);
+        setLiveMediaMeta({});
+        setLiveMediaPreviews({});
+        setLiveMediaImportErrors({});
+        setTelegramJoinLink(null);
+      }
+      setTelegramBusy(false);
+      return;
+    }
+
+    setTelegramError(null);
+    setTelegramConnected(true);
+    if (result.joinLink) {
+      setTelegramJoinLink(result.joinLink);
+    }
+    if (result.botUsername) {
+      setTelegramBotUsername(result.botUsername);
+    }
+    if (result.latestUpdateId > telegramAfterUpdateIdRef.current) {
+      telegramAfterUpdateIdRef.current = result.latestUpdateId;
+    }
+
+    if (result.messages.length > 0) {
+      const importedAt = new Date().toISOString();
+      const mapped = result.messages.map((item) =>
+        mapTelegramMessageToDomain(item, importedAt)
+      );
+      setLiveAccounts((prev) => {
+        const seen = new Set(prev.map((a) => a.id));
+        const next = [...prev];
+        for (const { account } of mapped) {
+          if (!seen.has(account.id)) {
+            seen.add(account.id);
+            next.push(account);
+          }
+        }
+        return next;
+      });
+      setLiveMessages((prev) => {
+        const seen = new Set(prev.map((m) => m.id));
+        const next = [...prev];
+        for (const { message } of mapped) {
+          if (!seen.has(message.id)) {
+            seen.add(message.id);
+            next.push(message);
+          }
+        }
+        return next;
+      });
+      const newMediaItems = mapped
+        .map((m) => m.mediaItem)
+        .filter((item): item is MediaItem => item !== null);
+      if (newMediaItems.length > 0) {
+        setLiveMediaItems((prev) => {
+          const seen = new Set(prev.map((i) => i.id));
+          const next = [...prev];
+          for (const item of newMediaItems) {
+            if (!seen.has(item.id)) {
+              seen.add(item.id);
+              next.push(item);
+            }
+          }
+          return next;
+        });
+        setLiveMediaMeta((prev) => {
+          const next = { ...prev };
+          for (const raw of result.messages) {
+            if (raw.attachment) {
+              next[raw.attachment.mediaId] = raw.attachment;
+            }
+          }
+          return next;
+        });
+      }
+    }
+    setTelegramBusy(false);
+  }
+
+  async function handleConnectTelegram() {
+    const token = telegramTokenRef.current.trim();
+    if (!token) {
+      setTelegramError(
+        'Paste the local relay token printed when telegram_relay.py started.'
+      );
+      return;
+    }
+    setTelegramBusy(true);
+    setTelegramError(null);
+    telegramAfterUpdateIdRef.current = 0;
+    const statusRes = await fetchTelegramRelayStatus(token);
+    if (!statusRes.ok) {
+      setTelegramError(statusRes.error);
+      setTelegramConnected(false);
+      setTelegramBusy(false);
+      return;
+    }
+    setTelegramJoinLink(statusRes.status.joinLink);
+    setTelegramBotUsername(statusRes.status.botUsername);
+    setTelegramConnected(true);
+    await pollTelegramOnce(token);
+  }
+
+  useEffect(() => {
+    if (!telegramConnected || !telegramToken.trim()) {
+      return;
+    }
+    const interval = window.setInterval(() => {
+      void pollTelegramOnce();
+    }, 5000);
+    return () => window.clearInterval(interval);
+  }, [telegramConnected, telegramToken]);
+
   function handleAutoLock() {
     const hadSensitiveState =
       Boolean(vaultKeyRef.current) ||
@@ -1144,7 +2449,8 @@ function AuthenticatedApp({
       complaintOptionsRef.current.includeUnmaskedPrivateDetails ||
       complaintOptionsRef.current.includeHeldMessages ||
       hasRevealedDetailRef.current ||
-      localAiTokenRef.current.length > 0;
+      localAiTokenRef.current.length > 0 ||
+      telegramTokenRef.current.length > 0;
 
     if (!hadSensitiveState) {
       return;
@@ -1161,6 +2467,7 @@ function AuthenticatedApp({
     setLocalAiToken('');
     localAiTokenRef.current = '';
     setAiReviewResetEpoch((prev) => prev + 1);
+    clearTelegramSession();
     resetComplaintPrivacyAndScrubDrafts();
     setUndoState({
       label:
@@ -1253,8 +2560,148 @@ function AuthenticatedApp({
     setLocalAiToken('');
     localAiTokenRef.current = '';
     setAiReviewResetEpoch((prev) => prev + 1);
+    clearTelegramSession();
+    setImportedChatMessages([]);
+    setImportedChatAccounts([]);
+    setChatImportError(null);
+    setChatImportStatus(null);
+    setChatImportWarnings([]);
     resetComplaintPrivacyAndScrubDrafts();
     setQuickHidden(true);
+  }
+
+  async function handleImportChatFile(file: File, selfSenderName?: string) {
+    setChatImportBusy(true);
+    setChatImportError(null);
+    setChatImportStatus(null);
+    setChatImportWarnings([]);
+    try {
+      const parsed = await importChatExportFile(file, { selfSenderName });
+      const existingIds = new Set(combinedMessagesRef.current.map((m) => m.id));
+      const newMessages = parsed.messages.filter((m) => !existingIds.has(m.id));
+      const skippedDupCount = parsed.messages.length - newMessages.length;
+
+      if (newMessages.length > 0) {
+        setImportedChatMessages((prev) => {
+          const seen = new Set(prev.map((m) => m.id));
+          return [...prev, ...newMessages.filter((m) => !seen.has(m.id))];
+        });
+        setImportedChatAccounts((prev) => {
+          const seen = new Set(prev.map((a) => a.id));
+          return [...prev, ...parsed.accounts.filter((a) => !seen.has(a.id))];
+        });
+        setInboxViewState((prev) => ({
+          ...prev,
+          searchQuery: '',
+          languageFilter: 'all',
+          selectedThreadId: newMessages[0]!.threadId,
+          mobileView: 'reader',
+        }));
+      }
+
+      setChatImportWarnings(parsed.warnings);
+      setChatImportStatus(
+        newMessages.length > 0
+          ? `Imported ${newMessages.length} ${
+              newMessages.length === 1 ? 'message' : 'messages'
+            } from ${parsed.sourceFileName} (rule-based check running on device).${
+              skippedDupCount > 0
+                ? ` Skipped ${skippedDupCount} duplicate${
+                    skippedDupCount === 1 ? '' : 's'
+                  }.`
+                : ''
+            }`
+          : skippedDupCount > 0
+            ? `All ${skippedDupCount} messages from ${parsed.sourceFileName} are already loaded (zero duplicates added).`
+            : `No messages imported from ${parsed.sourceFileName}.`
+      );
+    } catch (err) {
+      setChatImportError(
+        err instanceof Error
+          ? err.message
+          : 'Could not read the selected chat export file.'
+      );
+    } finally {
+      setChatImportBusy(false);
+    }
+  }
+
+  function handleSaveImportedChatToCase() {
+    if (!ensureCanModifyCase() || importedChatMessages.length === 0) {
+      return;
+    }
+    const batch = [...importedChatMessages];
+    for (const msg of batch) {
+      const acc = allAccountsRef.current.find((a) => a.id === msg.accountId);
+      void enqueueCaseMutation((latestIncident, latestAttached) => {
+        if (latestIncident.messageIds.includes(msg.id)) {
+          return null;
+        }
+        const nextMessageIds = [...latestIncident.messageIds, msg.id];
+        const nextIncident: Incident = {
+          ...latestIncident,
+          messageIds: nextMessageIds,
+          mediaIds: Array.from(
+            new Set([
+              ...latestIncident.mediaIds,
+              ...deriveMediaIds(nextMessageIds, combinedMessagesRef.current),
+            ])
+          ),
+          accountIds: deriveAccountIds(
+            nextMessageIds,
+            combinedMessagesRef.current
+          ),
+          updatedAt: new Date().toISOString(),
+        };
+        const nextSavedMsgs = { ...savedLiveMessagesRef.current };
+        const nextSavedAccs = { ...savedLiveAccountsRef.current };
+        if (isPersistableNonSimulatedMessage(msg)) {
+          const existingSnap = nextSavedMsgs[msg.id];
+          nextSavedMsgs[msg.id] = toPersistedLiveMessageSnapshot(
+            msg,
+            latestIncident.id,
+            existingSnap?.caseIds ?? []
+          );
+          if (acc && isPersistableNonSimulatedAccount(acc)) {
+            nextSavedAccs[acc.id] = toPersistedLiveAccountSnapshot(acc);
+          }
+        }
+        return {
+          nextIncident,
+          nextAttached: latestAttached,
+          nextSavedLiveMessages: nextSavedMsgs,
+          nextSavedLiveAccounts: nextSavedAccs,
+          appendDraft: {
+            entryType: 'add_message',
+            targetId: msg.id,
+            claimedAt: msg.claimedAt,
+            payload: {
+              incidentId: latestIncident.id,
+              accountId: msg.accountId,
+              text: msg.text,
+              language: msg.language,
+              provenanceLevel: resolveMessageProvenance(msg),
+            },
+          },
+          successLabel: `Saved ${batch.length} imported ${
+            batch.length === 1 ? 'message' : 'messages'
+          } to "${latestIncident.title}".`,
+        };
+      });
+    }
+    setChatImportStatus(
+      `Saved ${batch.length} imported ${
+        batch.length === 1 ? 'message' : 'messages'
+      } to the active case.`
+    );
+  }
+
+  function handleClearImportedChat() {
+    setImportedChatMessages([]);
+    setImportedChatAccounts([]);
+    setChatImportWarnings([]);
+    setChatImportError(null);
+    setChatImportStatus('Cleared unsaved imported chat messages from Inbox.');
   }
 
   function handleToggleReleaseMessage(messageId: string) {
@@ -1308,7 +2755,10 @@ function AuthenticatedApp({
   }
 
   function handleToggleSaveMessage(messageId: string) {
-    const msg = inboxMessagesRef.current.find((m) => m.id === messageId);
+    const msg = combinedMessagesRef.current.find((m) => m.id === messageId);
+    const acc = msg
+      ? allAccountsRef.current.find((a) => a.id === msg.accountId)
+      : undefined;
     void enqueueCaseMutation((latestIncident, latestAttached) => {
       const exists = latestIncident.messageIds.includes(messageId);
       const nextMessageIds = exists
@@ -1318,27 +2768,55 @@ function AuthenticatedApp({
       const nextIncident: Incident = {
         ...latestIncident,
         messageIds: nextMessageIds,
-        mediaIds: deriveMediaIds(nextMessageIds, inboxMessagesRef.current),
-        accountIds: deriveAccountIds(nextMessageIds, inboxMessagesRef.current),
+        mediaIds: deriveMediaIds(nextMessageIds, combinedMessagesRef.current),
+        accountIds: deriveAccountIds(nextMessageIds, combinedMessagesRef.current),
         updatedAt: new Date().toISOString(),
       };
+
+      let nextSavedMsgs = { ...savedLiveMessagesRef.current };
+      let nextSavedAccs = { ...savedLiveAccountsRef.current };
+      if (!exists && msg && isPersistableNonSimulatedMessage(msg)) {
+        const existingSnap = nextSavedMsgs[msg.id];
+        nextSavedMsgs[msg.id] = toPersistedLiveMessageSnapshot(
+          msg,
+          latestIncident.id,
+          existingSnap?.caseIds ?? []
+        );
+        if (acc && isPersistableNonSimulatedAccount(acc)) {
+          nextSavedAccs[acc.id] = toPersistedLiveAccountSnapshot(acc);
+        }
+      } else if (exists && nextSavedMsgs[messageId]) {
+        const snap = nextSavedMsgs[messageId]!;
+        nextSavedMsgs[messageId] = {
+          ...snap,
+          caseIds: snap.caseIds.filter((cid) => cid !== latestIncident.id),
+        };
+      }
+
+      const provenanceLevel = msg ? resolveMessageProvenance(msg) : undefined;
 
       return {
         nextIncident,
         nextAttached: latestAttached,
+        nextSavedLiveMessages: nextSavedMsgs,
+        nextSavedLiveAccounts: nextSavedAccs,
         appendDraft: {
           entryType: exists ? 'remove_message' : 'add_message',
           targetId: messageId,
           claimedAt: msg?.claimedAt ?? null,
           payload: exists
             ? {
+                incidentId: latestIncident.id,
                 reason:
                   'Removed from active case view (append-only entry preserved).',
+                ...(provenanceLevel ? { provenanceLevel } : {}),
               }
             : {
+                incidentId: latestIncident.id,
                 accountId: msg?.accountId ?? '',
                 text: msg?.text ?? '',
                 language: msg?.language ?? 'en',
+                ...(provenanceLevel ? { provenanceLevel } : {}),
               },
         },
         successLabel: exists
@@ -1354,24 +2832,41 @@ function AuthenticatedApp({
             const restoredIds = exists
               ? [...currIncident.messageIds, messageId]
               : currIncident.messageIds.filter((id) => id !== messageId);
+            const restoredMsgs = { ...savedLiveMessagesRef.current };
+            const restoredAccs = { ...savedLiveAccountsRef.current };
+            if (exists && msg && isPersistableNonSimulatedMessage(msg)) {
+              const currSnap = restoredMsgs[msg.id];
+              restoredMsgs[msg.id] = toPersistedLiveMessageSnapshot(
+                msg,
+                currIncident.id,
+                currSnap?.caseIds ?? []
+              );
+              if (acc && isPersistableNonSimulatedAccount(acc)) {
+                restoredAccs[acc.id] = toPersistedLiveAccountSnapshot(acc);
+              }
+            }
             return {
               nextIncident: {
                 ...currIncident,
                 messageIds: restoredIds,
-                mediaIds: deriveMediaIds(restoredIds, inboxMessagesRef.current),
+                mediaIds: deriveMediaIds(restoredIds, combinedMessagesRef.current),
                 accountIds: deriveAccountIds(
                   restoredIds,
-                  inboxMessagesRef.current
+                  combinedMessagesRef.current
                 ),
                 updatedAt: new Date().toISOString(),
               },
               nextAttached: currAttached,
+              nextSavedLiveMessages: restoredMsgs,
+              nextSavedLiveAccounts: restoredAccs,
               appendDraft: {
                 entryType: exists ? 'add_message' : 'remove_message',
                 targetId: messageId,
                 claimedAt: msg?.claimedAt ?? null,
                 payload: {
+                  incidentId: currIncident.id,
                   reason: 'Undo action recorded as new append-only entry.',
+                  ...(provenanceLevel ? { provenanceLevel } : {}),
                 },
               },
               successLabel: 'Undid last case change.',
@@ -1382,8 +2877,297 @@ function AuthenticatedApp({
     });
   }
 
+  function handleDismissLead(leadId: string) {
+    // In-memory only: never deletes underlying messages or writes a dismissal record.
+    setDismissedLeadIds((prev) => {
+      const next = new Set(prev);
+      next.add(leadId);
+      return next;
+    });
+  }
+
+  function handleAddLeadToActiveCase(lead: AccountLink) {
+    if (!ensureCanModifyCase()) {
+      return;
+    }
+    const leadMessages = lead.messageIds
+      .map((id) => combinedMessagesRef.current.find((m) => m.id === id))
+      .filter((m): m is Message => Boolean(m));
+    if (leadMessages.length === 0) {
+      return;
+    }
+
+    // Queue one atomic append-only write per newly added message with exact incidentId.
+    for (const msg of leadMessages) {
+      const acc = allAccountsRef.current.find((a) => a.id === msg.accountId);
+      void enqueueCaseMutation((latestIncident, latestAttached) => {
+        if (latestIncident.messageIds.includes(msg.id)) {
+          return null;
+        }
+        const nextMessageIds = [...latestIncident.messageIds, msg.id];
+        const nextIncident: Incident = {
+          ...latestIncident,
+          messageIds: nextMessageIds,
+          mediaIds: deriveMediaIds(nextMessageIds, combinedMessagesRef.current),
+          accountIds: deriveAccountIds(
+            nextMessageIds,
+            combinedMessagesRef.current
+          ),
+          updatedAt: new Date().toISOString(),
+        };
+
+        const nextSavedMsgs = { ...savedLiveMessagesRef.current };
+        const nextSavedAccs = { ...savedLiveAccountsRef.current };
+        if (isPersistableNonSimulatedMessage(msg)) {
+          const existingSnap = nextSavedMsgs[msg.id];
+          nextSavedMsgs[msg.id] = toPersistedLiveMessageSnapshot(
+            msg,
+            latestIncident.id,
+            existingSnap?.caseIds ?? []
+          );
+          if (acc && isPersistableNonSimulatedAccount(acc)) {
+            nextSavedAccs[acc.id] = toPersistedLiveAccountSnapshot(acc);
+          }
+        }
+
+        return {
+          nextIncident,
+          nextAttached: latestAttached,
+          nextSavedLiveMessages: nextSavedMsgs,
+          nextSavedLiveAccounts: nextSavedAccs,
+          appendDraft: {
+            entryType: 'add_message',
+            targetId: msg.id,
+            claimedAt: msg.claimedAt,
+            payload: {
+              incidentId: latestIncident.id,
+              accountId: msg.accountId,
+              text: msg.text,
+              language: msg.language,
+              provenanceLevel: resolveMessageProvenance(msg),
+            },
+          },
+          successLabel: `Added lead message(s) to "${latestIncident.title}".`,
+        };
+      });
+    }
+  }
+
+  function handleCreateCaseFromLead(lead: AccountLink, title: string) {
+    if (!ensureCanModifyCase()) {
+      return;
+    }
+    const cleanTitle = title.trim();
+    const leadMessages = lead.messageIds
+      .map((id) => combinedMessagesRef.current.find((m) => m.id === id))
+      .filter((m): m is Message => Boolean(m));
+    if (!cleanTitle || leadMessages.length === 0) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const newCaseId = `case-${Date.now()}-${casesRef.current.length + 1}`;
+    const hasOnlySimulated = leadMessages.every((m) => m.isSimulated);
+    const firstMsg = leadMessages[0]!;
+
+    // First message creates the isolated new case inside the queued atomic tx.
+    const firstAcc = allAccountsRef.current.find(
+      (a) => a.id === firstMsg.accountId
+    );
+    void enqueueCaseMutation((_curr, latestAttached) => {
+      const initIds = [firstMsg.id];
+      const newCase: Incident = {
+        id: newCaseId,
+        title: cleanTitle,
+        summary: `Created by you from a Possible connections lead (${leadMessages.length} ${
+          leadMessages.length === 1 ? 'message' : 'messages'
+        }). Links are leads only, not proof.`,
+        status: 'open',
+        accountIds: deriveAccountIds(initIds, combinedMessagesRef.current),
+        messageIds: initIds,
+        mediaIds: deriveMediaIds(initIds, combinedMessagesRef.current),
+        openedAt: now,
+        updatedAt: now,
+        userNote: '',
+        isSimulated: hasOnlySimulated,
+      };
+      const nextSavedMsgs = { ...savedLiveMessagesRef.current };
+      const nextSavedAccs = { ...savedLiveAccountsRef.current };
+      if (isPersistableNonSimulatedMessage(firstMsg)) {
+        const existingSnap = nextSavedMsgs[firstMsg.id];
+        nextSavedMsgs[firstMsg.id] = toPersistedLiveMessageSnapshot(
+          firstMsg,
+          newCaseId,
+          existingSnap?.caseIds ?? []
+        );
+        if (firstAcc && isPersistableNonSimulatedAccount(firstAcc)) {
+          nextSavedAccs[firstAcc.id] = toPersistedLiveAccountSnapshot(firstAcc);
+        }
+      }
+      return {
+        nextIncident: newCase,
+        nextCases: [...casesRef.current, newCase],
+        nextActiveCaseId: newCaseId,
+        nextAttached: latestAttached,
+        nextSavedLiveMessages: nextSavedMsgs,
+        nextSavedLiveAccounts: nextSavedAccs,
+        appendDraft: {
+          entryType: 'add_message',
+          targetId: firstMsg.id,
+          claimedAt: firstMsg.claimedAt,
+          payload: {
+            incidentId: newCaseId,
+            accountId: firstMsg.accountId,
+            text: firstMsg.text,
+            language: firstMsg.language,
+            provenanceLevel: resolveMessageProvenance(firstMsg),
+          },
+        },
+        successLabel: `Created new case "${cleanTitle}" with ${leadMessages.length} ${
+          leadMessages.length === 1 ? 'message' : 'messages'
+        }.`,
+      };
+    });
+
+    // Remaining messages append to that exact newCaseId (existing cases untouched).
+    for (const msg of leadMessages.slice(1)) {
+      const acc = allAccountsRef.current.find((a) => a.id === msg.accountId);
+      void enqueueCaseMutation((_curr, latestAttached) => {
+        const targetCase = casesRef.current.find((c) => c.id === newCaseId);
+        if (!targetCase || targetCase.messageIds.includes(msg.id)) {
+          return null;
+        }
+        const nextIds = [...targetCase.messageIds, msg.id];
+        const updatedCase: Incident = {
+          ...targetCase,
+          messageIds: nextIds,
+          mediaIds: deriveMediaIds(nextIds, combinedMessagesRef.current),
+          accountIds: deriveAccountIds(nextIds, combinedMessagesRef.current),
+          updatedAt: new Date().toISOString(),
+        };
+        const nextSavedMsgs = { ...savedLiveMessagesRef.current };
+        const nextSavedAccs = { ...savedLiveAccountsRef.current };
+        if (isPersistableNonSimulatedMessage(msg)) {
+          const existingSnap = nextSavedMsgs[msg.id];
+          nextSavedMsgs[msg.id] = toPersistedLiveMessageSnapshot(
+            msg,
+            newCaseId,
+            existingSnap?.caseIds ?? []
+          );
+          if (acc && isPersistableNonSimulatedAccount(acc)) {
+            nextSavedAccs[acc.id] = toPersistedLiveAccountSnapshot(acc);
+          }
+        }
+        return {
+          nextIncident: updatedCase,
+          nextCases: casesRef.current.map((c) =>
+            c.id === newCaseId ? updatedCase : c
+          ),
+          nextActiveCaseId: newCaseId,
+          nextAttached: latestAttached,
+          nextSavedLiveMessages: nextSavedMsgs,
+          nextSavedLiveAccounts: nextSavedAccs,
+          appendDraft: {
+            entryType: 'add_message',
+            targetId: msg.id,
+            claimedAt: msg.claimedAt,
+            payload: {
+              incidentId: newCaseId,
+              accountId: msg.accountId,
+              text: msg.text,
+              language: msg.language,
+              provenanceLevel: resolveMessageProvenance(msg),
+            },
+          },
+          successLabel: `Created new case "${cleanTitle}" with ${leadMessages.length} ${
+            leadMessages.length === 1 ? 'message' : 'messages'
+          }.`,
+        };
+      });
+    }
+  }
+
+  function handleSelectCase(caseId: string) {
+    const target = casesRef.current.find((c) => c.id === caseId);
+    if (!target || target.id === activeCaseIdRef.current) {
+      return;
+    }
+    planeRef.current?.cancelFlight();
+    activeCaseIdRef.current = target.id;
+    incidentRef.current = target;
+    setActiveCaseId(target.id);
+    clearStoredMediaPreviews();
+    setMaskResetEpoch((prev) => prev + 1);
+    setUndoState({ label: `Switched to case "${target.title}".` });
+    if (vaultKeyRef.current) {
+      void listEncryptedMediaBlobIdsForCase(target.id).then((ids) => {
+        if (activeCaseIdRef.current === target.id && vaultKeyRef.current) {
+          setAvailableEncryptedMediaIds(ids);
+        }
+      });
+    } else {
+      setAvailableEncryptedMediaIds(new Set());
+    }
+    if (vaultKeyRef.current && signingPairRef.current && !vaultIntegrityFailedRef.current) {
+      void writeQueueRef.current.enqueue(async () => {
+        const key = vaultKeyRef.current;
+        if (!key || vaultIntegrityFailedRef.current) {
+          return;
+        }
+        try {
+          await saveEncryptedCaseState(
+            key,
+            buildPersistedCaseState(
+              casesRef.current,
+              target.id,
+              attachedRef.current,
+              savedLiveMessagesRef.current,
+              savedLiveAccountsRef.current
+            )
+          );
+        } catch {
+          setVaultError('Could not save active case selection.');
+        }
+      });
+    }
+  }
+
+  function handleCreateEmptyCase(title: string) {
+    if (!ensureCanModifyCase()) {
+      return;
+    }
+    const cleanTitle = title.trim();
+    if (!cleanTitle) {
+      return;
+    }
+    const now = new Date().toISOString();
+    const newCaseId = `case-${Date.now()}-${casesRef.current.length + 1}`;
+    void enqueueCaseMutation((_curr, latestAttached) => {
+      const newCase: Incident = {
+        id: newCaseId,
+        title: cleanTitle,
+        summary: 'Created by you. Add messages from Inbox or Possible connections.',
+        status: 'open',
+        accountIds: [],
+        messageIds: [],
+        mediaIds: [],
+        openedAt: now,
+        updatedAt: now,
+        userNote: '',
+        isSimulated: false,
+      };
+      return {
+        nextIncident: newCase,
+        nextCases: [...casesRef.current, newCase],
+        nextActiveCaseId: newCaseId,
+        nextAttached: latestAttached,
+        successLabel: `Created new empty case "${cleanTitle}".`,
+      };
+    });
+  }
+
   function handleRemoveMessageFromCase(messageId: string) {
-    const msg = inboxMessagesRef.current.find((m) => m.id === messageId);
+    const msg = combinedMessagesRef.current.find((m) => m.id === messageId);
     void enqueueCaseMutation((latestIncident, latestAttached) => {
       if (!latestIncident.messageIds.includes(messageId)) {
         return null;
@@ -1394,21 +3178,36 @@ function AuthenticatedApp({
       const nextIncident: Incident = {
         ...latestIncident,
         messageIds: nextMessageIds,
-        mediaIds: deriveMediaIds(nextMessageIds, inboxMessagesRef.current),
-        accountIds: deriveAccountIds(nextMessageIds, inboxMessagesRef.current),
+        mediaIds: deriveMediaIds(nextMessageIds, combinedMessagesRef.current),
+        accountIds: deriveAccountIds(nextMessageIds, combinedMessagesRef.current),
         updatedAt: new Date().toISOString(),
       };
+
+      const nextSavedMsgs = { ...savedLiveMessagesRef.current };
+      const nextSavedAccs = { ...savedLiveAccountsRef.current };
+      if (nextSavedMsgs[messageId]) {
+        const snap = nextSavedMsgs[messageId]!;
+        nextSavedMsgs[messageId] = {
+          ...snap,
+          caseIds: snap.caseIds.filter((cid) => cid !== latestIncident.id),
+        };
+      }
+      const provenanceLevel = msg ? resolveMessageProvenance(msg) : undefined;
 
       return {
         nextIncident,
         nextAttached: latestAttached,
+        nextSavedLiveMessages: nextSavedMsgs,
+        nextSavedLiveAccounts: nextSavedAccs,
         appendDraft: {
           entryType: 'remove_message',
           targetId: messageId,
           claimedAt: msg?.claimedAt ?? null,
           payload: {
+            incidentId: latestIncident.id,
             reason:
               'Removed from active case view (append-only entry preserved).',
+            ...(provenanceLevel ? { provenanceLevel } : {}),
           },
         },
         successLabel: 'Removed message from case.',
@@ -1422,10 +3221,10 @@ function AuthenticatedApp({
               nextIncident: {
                 ...currIncident,
                 messageIds: restoredIds,
-                mediaIds: deriveMediaIds(restoredIds, inboxMessagesRef.current),
+                mediaIds: deriveMediaIds(restoredIds, combinedMessagesRef.current),
                 accountIds: deriveAccountIds(
                   restoredIds,
-                  inboxMessagesRef.current
+                  combinedMessagesRef.current
                 ),
                 updatedAt: new Date().toISOString(),
               },
@@ -1488,14 +3287,22 @@ function AuthenticatedApp({
     localAiTokenRef.current = '';
     setAiReviewResetEpoch((prev) => prev + 1);
     setDemoResetEpoch((prev) => prev + 1);
+    setDismissedLeadIds(new Set());
     setUndoState(null);
-    // Only reset in-memory Case state when no encrypted IndexedDB vault exists.
+    // Only reset in-memory demo Case state when no encrypted IndexedDB vault exists.
     if (!vaultInit) {
       const freshIncident = DEMO_INCIDENTS[0]!;
-      setIncident(freshIncident);
+      casesRef.current = [freshIncident];
+      activeCaseIdRef.current = freshIncident.id;
+      savedLiveMessagesRef.current = {};
+      savedLiveAccountsRef.current = {};
       incidentRef.current = freshIncident;
-      setAttachedMediaHashes({});
       attachedRef.current = {};
+      setCases([freshIncident]);
+      setActiveCaseId(freshIncident.id);
+      setSavedLiveMessages({});
+      setSavedLiveAccounts({});
+      setAttachedMediaHashes({});
     }
   }
 
@@ -1615,151 +3422,266 @@ function AuthenticatedApp({
                   : undefined,
             }}
           >
+          <OfflineBanner
+            isOnline={isOnline}
+            updateAvailable={swUpdateAvailable}
+            onApplyUpdate={() => swControllerRef.current?.applyPendingUpdate()}
+          />
           {view === 'inbox' && (
             <InboxScreen
               accounts={allAccounts}
-              messages={inboxMessages}
-              media={DEMO_MEDIA}
+              messages={combinedMessages}
+              media={caseMediaItems}
               savedMessageIds={incident.messageIds}
               viewState={inboxViewState}
               onViewStateChange={setInboxViewState}
               onToggleSaveMessage={handleToggleSaveMessage}
-              detectionResults={detectionResults}
+              detectionResults={reconciledDetectionResults}
               detectionMeta={detectionMeta}
+              onDeviceAi={{
+                status: mlStatus,
+                runtime: mlRuntime,
+                progress: mlProgress,
+                error: mlError,
+                lastLoadMs: mlLastLoadMs,
+                onEnable: () => void handleEnableOnDeviceAi(),
+                onCancel: handleCancelOnDeviceAi,
+                onDisable: handleDisableOnDeviceAi,
+              }}
               releasedMessageIds={releasedMessageIds}
               onToggleReleaseMessage={handleToggleReleaseMessage}
               onAddDemoMessage={handleAddDemoMessage}
               maskResetEpoch={maskResetEpoch}
               onDetailRevealChange={handleDetailRevealChange}
-            />
-          )}
-
-          {view === 'case' && (
-            <CaseScreen
-              incident={incident}
-              accounts={allAccounts}
-              messages={inboxMessages}
-              media={DEMO_MEDIA}
-              onRemoveMessage={handleRemoveMessageFromCase}
-              onUpdateUserNote={handleUpdateUserNote}
-              onGoToInbox={() => handleNavigate('inbox')}
-              onRestoreDemoCase={handleRestoreDemoCase}
-              onOpenComplaintHelper={() => handleNavigate('complaint')}
-              onOpenAttackGraph={() => handleNavigate('graph')}
-              onOpenAiReview={() => handleNavigate('ai-review')}
-              detectionResults={detectionResults}
-              releasedMessageIds={releasedMessageIds}
-              onToggleReleaseMessage={handleToggleReleaseMessage}
-              maskResetEpoch={maskResetEpoch}
-              demoResetEpoch={demoResetEpoch}
-              onDetailRevealChange={handleDetailRevealChange}
-              accountLinks={accountLinks}
-            />
-          )}
-
-          {view === 'evidence' && (
-            <EvidenceScreen
-              records={evidenceRecords}
-              accounts={allAccounts}
-              messages={inboxMessages}
-              media={DEMO_MEDIA}
-              detectionResults={detectionResults}
-              releasedMessageIds={releasedMessageIds}
-              onToggleReleaseMessage={handleToggleReleaseMessage}
-              maskResetEpoch={maskResetEpoch}
-              onDetailRevealChange={handleDetailRevealChange}
-              vault={{
-                initialized: vaultInit,
-                unlocked: Boolean(vaultKey),
-                integrityFailed: vaultIntegrityFailed,
-                busy: vaultBusy,
-                statusMessage: vaultStatus,
-                errorMessage: vaultError,
-                signerFingerprint: signingKeyPair?.fingerprint ?? null,
-                sealedEntries,
-                verification,
-                receiptStatus: receiptRow?.status ?? null,
-                receiptServerTime: receiptRow?.receipt?.serverTime ?? null,
-                receiptError,
-                onSetupVault: handleSetupVault,
-                onUnlockVault: handleUnlockVault,
-                onLockVault: handleLockVault,
-                onResetVault: handleResetVault,
-                onSealChain: handleSealChain,
-                onRetryTimestamp: handleRetryTimestamp,
-                onExportEncryptedPack: handleExportEncryptedPack,
-                onAttachRealMediaFile: handleAttachRealMediaFile,
-                onOpenVerifier: () => handleNavigate('verify'),
-                onOpenDemo: () => handleNavigate('demo'),
+              telegram={{
+                token: telegramToken,
+                onTokenChange: (next) => {
+                  setTelegramToken(next);
+                  if (!next.trim()) {
+                    setTelegramConnected(false);
+                    setLiveMessages([]);
+                    setLiveAccounts([]);
+                    setLiveMediaItems([]);
+                    setLiveMediaMeta({});
+                    setLiveMediaPreviews({});
+                    setLiveMediaImportErrors({});
+                    setTelegramJoinLink(null);
+                  }
+                },
+                connected: telegramConnected,
+                busy: telegramBusy,
+                error: telegramError,
+                joinLink: telegramJoinLink,
+                botUsername: telegramBotUsername,
+                liveCount: visibleLiveMessages.length,
+                onConnect: () => void handleConnectTelegram(),
+                onDisconnect: clearTelegramSession,
+                onRefresh: () => void pollTelegramOnce(),
+                mediaMeta: liveMediaMeta,
+                mediaPreviews: liveMediaPreviews,
+                importedMediaIds: availableEncryptedMediaIds,
+                fingerprintOnlyMediaIds: new Set(
+                  Object.entries(attachedMediaHashes)
+                    .filter(
+                      ([id, info]) =>
+                        (!info.incidentId || info.incidentId === incident.id) &&
+                        !availableEncryptedMediaIds.has(id)
+                    )
+                    .map(([id]) => id)
+                ),
+                importingMediaId,
+                importErrors: liveMediaImportErrors,
+                onLoadImagePreview: (mediaId) =>
+                  void handleLoadLiveImagePreview(mediaId),
+                onImportImageToCase: (mediaId) =>
+                  void handleImportLiveImageToCase(mediaId),
+              }}
+              chatImport={{
+                busy: chatImportBusy,
+                error: chatImportError,
+                statusMessage: chatImportStatus,
+                importedCount: importedChatMessages.length,
+                warnings: chatImportWarnings,
+                onImportFile: handleImportChatFile,
+                onSaveImportedToCase: handleSaveImportedChatToCase,
+                onClearImported: handleClearImportedChat,
+              }}
+              possibleConnections={{
+                leads: inboxLeads,
+                activeCaseTitle: incident.title,
+                onAddLeadToActiveCase: handleAddLeadToActiveCase,
+                onCreateCaseFromLead: handleCreateCaseFromLead,
+                onDismissLead: handleDismissLead,
               }}
             />
           )}
 
-          {view === 'verify' && (
-            <VerifierScreen
-              onBackToEvidence={() => handleNavigate('evidence')}
-            />
-          )}
+          <ScreenErrorBoundary
+            resetKey={`${view}:${activeLazyVersion}`}
+            onRetry={() => {
+              if (activeLazyView) {
+                handleRetryLazyScreen(activeLazyView);
+              }
+            }}
+            onBack={() => handleNavigate('inbox')}
+          >
+          <Suspense
+            fallback={<VyraLoader variant="inline" label="Loading screen." />}
+          >
+            {view === 'case' && (
+              <CaseScreen
+                incident={incident}
+                accounts={allAccounts}
+                messages={combinedMessages}
+                media={caseMediaItems}
+                onRemoveMessage={handleRemoveMessageFromCase}
+                onUpdateUserNote={handleUpdateUserNote}
+                onGoToInbox={() => handleNavigate('inbox')}
+                onRestoreDemoCase={handleRestoreDemoCase}
+                onOpenComplaintHelper={() => handleNavigate('complaint')}
+                onOpenAttackGraph={() => handleNavigate('graph')}
+                onOpenEvidence={() => handleNavigate('evidence')}
+                onOpenAiReview={() => handleNavigate('ai-review')}
+                perceptualHashes={perceptualHashes}
+                imageReuseMatches={imageReuseMatches}
+                manipulationChecks={manipulationChecks}
+                detectionResults={reconciledDetectionResults}
+                releasedMessageIds={releasedMessageIds}
+                onToggleReleaseMessage={handleToggleReleaseMessage}
+                maskResetEpoch={maskResetEpoch}
+                demoResetEpoch={demoResetEpoch}
+                onDetailRevealChange={handleDetailRevealChange}
+                accountLinks={accountLinks}
+                cases={cases}
+                activeCaseId={activeCaseId}
+                onSelectCase={handleSelectCase}
+                onCreateNewCase={handleCreateEmptyCase}
+              />
+            )}
 
-          {view === 'complaint' && (
-            <ComplaintScreen
-              incident={incident}
-              accounts={allAccounts}
-              messages={inboxMessages}
-              detectionResults={detectionResults}
-              options={complaintOptions}
-              onOptionsChange={setComplaintOptions}
-              draftState={complaintDrafts}
-              onDraftStateChange={setComplaintDrafts}
-              onBackToCase={() => handleNavigate('case')}
-            />
-          )}
+            {view === 'evidence' && (
+              <EvidenceScreen
+                records={evidenceRecords}
+                accounts={allAccounts}
+                messages={combinedMessages}
+                media={caseMediaItems}
+                detectionResults={reconciledDetectionResults}
+                releasedMessageIds={releasedMessageIds}
+                onToggleReleaseMessage={handleToggleReleaseMessage}
+                maskResetEpoch={maskResetEpoch}
+                onDetailRevealChange={handleDetailRevealChange}
+                activeIncidentId={incident.id}
+                vault={{
+                  initialized: vaultInit,
+                  unlocked: Boolean(vaultKey),
+                  integrityFailed: vaultIntegrityFailed,
+                  busy: vaultBusy,
+                  statusMessage: vaultStatus,
+                  errorMessage: vaultError,
+                  signerFingerprint: signingKeyPair?.fingerprint ?? null,
+                  sealedEntries,
+                  verification,
+                  receiptStatus: receiptRow?.status ?? null,
+                  receiptServerTime: receiptRow?.receipt?.serverTime ?? null,
+                  receiptError,
+                  availableEncryptedMediaIds,
+                  storedMediaPreviews,
+                  perceptualHashes,
+                  imageReuseMatches,
+                  manipulationChecks,
+                  onOpenStoredMedia: handleOpenStoredMedia,
+                  onCoverStoredMedia: handleCoverStoredMedia,
+                  onSetupVault: handleSetupVault,
+                  onUnlockVault: handleUnlockVault,
+                  onLockVault: handleLockVault,
+                  onResetVault: handleResetVault,
+                  onSealChain: handleSealChain,
+                  onRetryTimestamp: handleRetryTimestamp,
+                  onExportEncryptedPack: handleExportEncryptedPack,
+                  onAttachRealMediaFile: handleAttachRealMediaFile,
+                  onOpenVerifier: () => handleNavigate('verify'),
+                  onOpenDemo: () => handleNavigate('demo'),
+                }}
+              />
+            )}
 
-          {view === 'graph' && (
-            <AttackGraphScreen
-              incident={incident}
-              accounts={allAccounts}
-              messages={inboxMessages}
-              media={DEMO_MEDIA}
-              accountLinks={accountLinks}
-              detectionResults={detectionResults}
-              releasedMessageIds={releasedMessageIds}
-              maskResetEpoch={maskResetEpoch}
-              onDetailRevealChange={handleDetailRevealChange}
-              onBackToCase={() => handleNavigate('case')}
-            />
-          )}
+            {view === 'verify' && (
+              <VerifierScreen
+                onBackToEvidence={() => handleNavigate('evidence')}
+              />
+            )}
 
-          {view === 'ai-review' && (
-            <AiReviewScreen
-              incident={incident}
-              accounts={allAccounts}
-              messages={inboxMessages}
-              detectionResults={detectionResults}
-              localToken={localAiToken}
-              onLocalTokenChange={setLocalAiToken}
-              resetEpoch={aiReviewResetEpoch}
-              onBackToCase={() => handleNavigate('case')}
-            />
-          )}
+            {view === 'complaint' && (
+              <ComplaintScreen
+                incident={incident}
+                accounts={allAccounts}
+                messages={combinedMessages}
+                detectionResults={reconciledDetectionResults}
+                options={complaintOptions}
+                onOptionsChange={setComplaintOptions}
+                draftState={complaintDrafts}
+                onDraftStateChange={setComplaintDrafts}
+                onBackToCase={() => handleNavigate('case')}
+                media={caseMediaItems}
+                sealedEntries={sealedEntries}
+                verification={verification}
+                receiptStatus={receiptRow?.status ?? null}
+                receiptServerTime={receiptRow?.receipt?.serverTime ?? null}
+                signerFingerprint={signingKeyPair?.fingerprint ?? null}
+                perceptualHashes={perceptualHashes}
+                manipulationChecks={manipulationChecks}
+                resetEpoch={maskResetEpoch}
+                onOpenEvidence={() => handleNavigate('evidence')}
+              />
+            )}
 
-          {view === 'demo' && (
-            <DemoScreen
-              accounts={allAccounts}
-              messages={inboxMessages}
-              accountLinks={accountLinks}
-              vaultInitialized={vaultInit}
-              vaultUnlocked={Boolean(vaultKey)}
-              sealedRecordCount={sealedEntries.length}
-              resetEpoch={demoResetEpoch}
-              onResetDemoData={handleResetDemoData}
-              onOpenInbox={() => handleNavigate('inbox')}
-              onOpenCase={() => handleNavigate('case')}
-              onOpenAttackGraph={() => handleNavigate('graph')}
-              onOpenEvidence={() => handleNavigate('evidence')}
-              onOpenVerifier={() => handleNavigate('verify')}
-            />
-          )}
+            {view === 'graph' && (
+              <AttackGraphScreen
+                incident={incident}
+                accounts={allAccounts}
+                messages={combinedMessages}
+                media={caseMediaItems}
+                accountLinks={accountLinks}
+                detectionResults={reconciledDetectionResults}
+                releasedMessageIds={releasedMessageIds}
+                maskResetEpoch={maskResetEpoch}
+                onDetailRevealChange={handleDetailRevealChange}
+                onBackToCase={() => handleNavigate('case')}
+              />
+            )}
+
+            {view === 'ai-review' && (
+              <AiReviewScreen
+                incident={incident}
+                accounts={allAccounts}
+                messages={combinedMessages}
+                detectionResults={reconciledDetectionResults}
+                localToken={localAiToken}
+                onLocalTokenChange={setLocalAiToken}
+                resetEpoch={aiReviewResetEpoch}
+                onBackToCase={() => handleNavigate('case')}
+              />
+            )}
+
+            {view === 'demo' && (
+              <DemoScreen
+                accounts={allAccounts}
+                messages={inboxMessages}
+                accountLinks={accountLinks}
+                vaultInitialized={vaultInit}
+                vaultUnlocked={Boolean(vaultKey)}
+                sealedRecordCount={sealedEntries.length}
+                resetEpoch={demoResetEpoch}
+                onResetDemoData={handleResetDemoData}
+                onOpenInbox={() => handleNavigate('inbox')}
+                onOpenCase={() => handleNavigate('case')}
+                onOpenAttackGraph={() => handleNavigate('graph')}
+                onOpenEvidence={() => handleNavigate('evidence')}
+                onOpenVerifier={() => handleNavigate('verify')}
+              />
+            )}
+          </Suspense>
+          </ScreenErrorBoundary>
 
           {undoState && (
             <div
@@ -1848,6 +3770,11 @@ export function App(props: AppProps = {}) {
   const [user, setUser] = useState<User | null>(null);
   const [authMode, setAuthMode] = useState<AuthMode | null>(null);
   const [requestedView, setRequestedView] = useState<AppView | null>(null);
+  const [authRetryVersion, setAuthRetryVersion] = useState(0);
+  const AuthScreen = useMemo(() => {
+    void authRetryVersion;
+    return getOrCreateLazyScreen('auth');
+  }, [authRetryVersion]);
 
   useEffect(() => {
     if (!shouldRequireAuth || !firebaseAuth) {
@@ -1863,7 +3790,25 @@ export function App(props: AppProps = {}) {
   }, [shouldRequireAuth]);
 
   if (shouldRequireAuth && authMode && !user) {
-    return <AuthScreen initialMode={authMode} />;
+    return (
+      <ScreenErrorBoundary
+        resetKey={`auth:${authRetryVersion}`}
+        onRetry={() => {
+          resetLazyScreen('auth');
+          setAuthRetryVersion((v) => v + 1);
+        }}
+        onBack={() => setAuthMode(null)}
+        backLabel="Back"
+      >
+        <Suspense
+          fallback={
+            <VyraLoader variant="inline" label="Loading sign-in screen." />
+          }
+        >
+          <AuthScreen initialMode={authMode} />
+        </Suspense>
+      </ScreenErrorBoundary>
+    );
   }
 
   return (

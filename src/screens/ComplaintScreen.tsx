@@ -1,10 +1,21 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
+import type {
+  ChainVerificationResult,
+  SealedEvidenceEntry,
+} from '../crypto/chain-types';
 import { maskPrivateDetails } from '../detection/privateDetails';
 import type { MessageDetectionResult } from '../detection/types';
-import type { Account, Incident, Message } from '../types/domain';
+import type { StoredManipulationCheck } from '../media/imageForensics';
+import type { Account, Incident, MediaItem, Message } from '../types/domain';
 import {
   buildComplaintPack,
+  buildExportableComplaintDocument,
+  buildExportableEvidenceIndexJson,
+  EMPTY_VICTIM_DETAILS,
+  HELD_MEDIA_PLACEHOLDER,
+  HELD_MESSAGE_PLACEHOLDER,
   type ComplaintOptions,
+  type VictimProvidedDetails,
 } from '../utils/complaintPack';
 import { formatFullTime } from '../utils/format';
 
@@ -23,6 +34,19 @@ interface ComplaintScreenProps {
   draftState: ComplaintDraftState;
   onDraftStateChange: (next: ComplaintDraftState) => void;
   onBackToCase: () => void;
+  media?: MediaItem[];
+  sealedEntries?: SealedEvidenceEntry[];
+  verification?: ChainVerificationResult | null;
+  receiptStatus?: 'timestamped' | 'not_timestamped' | null;
+  receiptServerTime?: string | null;
+  signerFingerprint?: string | null;
+  perceptualHashes?: Record<
+    string,
+    { hash: string | null; error: string | null }
+  >;
+  manipulationChecks?: Record<string, StoredManipulationCheck | null>;
+  resetEpoch?: number;
+  onOpenEvidence?: () => void;
 }
 
 interface CopyPreviewState {
@@ -40,11 +64,47 @@ export function ComplaintScreen({
   draftState,
   onDraftStateChange,
   onBackToCase,
+  media = [],
+  sealedEntries = [],
+  verification = null,
+  receiptStatus = null,
+  receiptServerTime = null,
+  signerFingerprint = null,
+  perceptualHashes,
+  manipulationChecks,
+  resetEpoch = 0,
+  onOpenEvidence,
 }: ComplaintScreenProps) {
   const [confirmHeldInclude, setConfirmHeldInclude] = useState(false);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const [copyPreview, setCopyPreview] = useState<CopyPreviewState | null>(null);
+  const [victimDetails, setVictimDetails] = useState<VictimProvidedDetails>(
+    EMPTY_VICTIM_DETAILS
+  );
+  const [excludedMessageIds, setExcludedMessageIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [excludedMediaIds, setExcludedMediaIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [exportApproved, setExportApproved] = useState(false);
+  const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const [showImageryRule, setShowImageryRule] = useState(false);
   const keepHiddenBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    setVictimDetails(EMPTY_VICTIM_DETAILS);
+    setExportApproved(false);
+    setExportStatus(null);
+    setCopyPreview(null);
+  }, [resetEpoch]);
+
+  useEffect(() => {
+    setExcludedMessageIds(new Set());
+    setExcludedMediaIds(new Set());
+    setExportApproved(false);
+    setExportStatus(null);
+  }, [incident.id]);
 
   useEffect(() => {
     if (confirmHeldInclude) {
@@ -58,6 +118,55 @@ export function ComplaintScreen({
     }
   }, [options.includeHeldMessages]);
 
+  const savedCaseMessages = useMemo(() => {
+    const idSet = new Set(incident.messageIds);
+    return messages.filter((m) => idSet.has(m.id));
+  }, [incident.messageIds, messages]);
+
+  const caseMediaList = useMemo(() => {
+    const byId = new Map(media.map((item) => [item.id, item]));
+    const ids = new Set<string>(incident.mediaIds);
+    for (const msg of savedCaseMessages) {
+      for (const mid of msg.mediaIds) {
+        ids.add(mid);
+      }
+    }
+    return Array.from(ids)
+      .map((id) => byId.get(id))
+      .filter((item): item is MediaItem => Boolean(item));
+  }, [media, incident.mediaIds, savedCaseMessages]);
+
+  const heldMediaIds = useMemo(() => {
+    const set = new Set<string>();
+    if (options.includeHeldMessages) {
+      return set;
+    }
+    for (const msg of savedCaseMessages) {
+      if (detectionResults.get(msg.id)?.action === 'hold') {
+        for (const mid of msg.mediaIds) {
+          set.add(mid);
+        }
+      }
+    }
+    return set;
+  }, [savedCaseMessages, detectionResults, options.includeHeldMessages]);
+
+  const selectedMessageIds = useMemo(
+    () =>
+      savedCaseMessages
+        .map((m) => m.id)
+        .filter((id) => !excludedMessageIds.has(id)),
+    [savedCaseMessages, excludedMessageIds]
+  );
+
+  const selectedMediaIds = useMemo(
+    () =>
+      caseMediaList
+        .map((m) => m.id)
+        .filter((id) => !excludedMediaIds.has(id)),
+    [caseMediaList, excludedMediaIds]
+  );
+
   const pack = useMemo(
     () =>
       buildComplaintPack(
@@ -65,13 +174,105 @@ export function ComplaintScreen({
         accounts,
         messages,
         detectionResults,
-        options
+        options,
+        {
+          mediaItems: media,
+          sealedEntries,
+          verification,
+          receiptStatus,
+          receiptServerTime,
+          signerFingerprint,
+          perceptualHashes,
+          manipulationChecks,
+          selectedMessageIds,
+          selectedMediaIds,
+          victimDetails,
+        }
       ),
-    [incident, accounts, messages, detectionResults, options]
+    [
+      incident,
+      accounts,
+      messages,
+      detectionResults,
+      options,
+      media,
+      sealedEntries,
+      verification,
+      receiptStatus,
+      receiptServerTime,
+      signerFingerprint,
+      perceptualHashes,
+      manipulationChecks,
+      selectedMessageIds,
+      selectedMediaIds,
+      victimDetails,
+    ]
   );
 
   const platformValue = draftState.platformDraft ?? pack.platformDraft;
   const cybercrimeValue = draftState.cybercrimeDraft ?? pack.cybercrimeDraft;
+
+  function triggerDownload(content: string, mimeType: string, fileName: string) {
+    try {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function handleExportDocument() {
+    if (!exportApproved) {
+      return;
+    }
+    const text = buildExportableComplaintDocument({
+      incidentTitle: incident.title,
+      pack,
+      platformDraft: platformValue,
+      cybercrimeDraft: cybercrimeValue,
+      options,
+    });
+    const ok = triggerDownload(
+      text,
+      'text/plain;charset=utf-8',
+      `vyra-complaint-${incident.id}.txt`
+    );
+    setExportStatus(
+      ok
+        ? 'Complaint document downloaded locally. VYRA has not submitted this complaint to any service.'
+        : 'Could not download the file in this browser.'
+    );
+  }
+
+  function handleExportIndexJson() {
+    if (!exportApproved) {
+      return;
+    }
+    const json = buildExportableEvidenceIndexJson({
+      incidentId: incident.id,
+      incidentTitle: incident.title,
+      pack,
+      options,
+    });
+    const ok = triggerDownload(
+      json,
+      'application/json;charset=utf-8',
+      `vyra-evidence-index-${incident.id}.json`
+    );
+    setExportStatus(
+      ok
+        ? 'Evidence index JSON downloaded locally. VYRA has not submitted this complaint to any service.'
+        : 'Could not download the file in this browser.'
+    );
+  }
 
   async function writeClipboard(text: string, label: string) {
     try {
@@ -155,10 +356,10 @@ export function ComplaintScreen({
             VYRA sends nothing anywhere.
           </p>
         </div>
-        <span className="sim-note">Simulated environment</span>
+        <span className="sim-note">{pack.environmentLabel}</span>
       </div>
 
-      <div className="mt-4">
+      <div className="mt-4 flex flex-wrap gap-2">
         <button
           type="button"
           className="btn btn-quiet btn-sm"
@@ -166,14 +367,24 @@ export function ComplaintScreen({
         >
           Back to case
         </button>
+        {onOpenEvidence && (
+          <button
+            type="button"
+            className="btn btn-quiet btn-sm"
+            onClick={onOpenEvidence}
+          >
+            Open evidence vault
+          </button>
+        )}
       </div>
 
-      {/* Calm "What now?" card */}
+      {/* Calm "What now?" card with verified official guidance */}
       <div className="state-panel mt-5" aria-label="What now?">
         <h2 className="mb-2">What now?</h2>
         <p className="mb-3" style={{ color: 'var(--muted)' }}>
           Take things at your own pace. Save anything you want to keep, and
-          reach out only when you feel ready.
+          reach out only when you feel ready. VYRA never submits complaints on
+          your behalf.
         </p>
         <ul className="case-plain-list">
           <li>
@@ -190,10 +401,45 @@ export function ComplaintScreen({
             >
               cybercrime.gov.in
             </a>{' '}
-            · Official cybercrime reporting portal (opens in a new tab only if
-            you select it)
+            · Official National Cyber Crime Reporting Portal (NCRP) — opens in a
+            new tab only if you select it.
           </li>
         </ul>
+        <div className="media-placeholder mt-3">
+          <p className="media-placeholder-title">
+            How official filing works (no public third-party API)
+          </p>
+          <p className="media-placeholder-meta mt-1">
+            India&rsquo;s NCRP portal does not offer a public API for third-party
+            apps to submit complaints directly. To file officially: (1) open
+            cybercrime.gov.in and verify your mobile number via OTP, (2) choose
+            the appropriate category, (3) paste or adapt the reviewed summary
+            and upload your real saved evidence, and (4) save the official
+            Acknowledgment Number issued by the portal.
+          </p>
+        </div>
+        <div className="media-placeholder mt-2">
+          <button
+            type="button"
+            className="btn btn-quiet btn-sm"
+            aria-expanded={showImageryRule}
+            onClick={() => setShowImageryRule((open) => !open)}
+          >
+            {showImageryRule
+              ? 'Hide takedown rule (specific imagery only)'
+              : 'View takedown rule (intimate or morphed images only)'}
+          </button>
+          {showImageryRule && (
+            <p className="media-placeholder-meta mt-2">
+              Under India&rsquo;s IT Rules, Rule 3(2)(b) (as amended in 2026),
+              intermediaries must act within two hours on complaints about
+              content exposing private areas, full or partial nudity, sexual
+              acts, or electronic impersonation including artificially morphed
+              images or deepfakes. This timeline applies only to that category
+              of content and not to unrelated messages.
+            </p>
+          )}
+        </div>
       </div>
 
       {/* Privacy and inclusion controls */}
@@ -291,12 +537,241 @@ export function ComplaintScreen({
         </div>
       </div>
 
+      {/* Optional victim-provided details (in memory only) */}
+      <div className="state-panel mt-5" aria-label="Your details (optional)">
+        <h3 className="mb-2">Your details (optional, local memory only)</h3>
+        <p className="media-placeholder-meta mb-3">
+          Leave blank if you prefer to fill these in directly on an official
+          portal. Values stay in memory only and clear on Quick hide or vault
+          lock.
+        </p>
+        <div className="inbox-filters">
+          <div className="filter-field">
+            <label htmlFor="complaint-victim-name" className="filter-label">
+              Name or alias
+            </label>
+            <input
+              id="complaint-victim-name"
+              type="text"
+              className="field-input"
+              value={victimDetails.displayName}
+              onChange={(e) => {
+                setVictimDetails((prev) => ({
+                  ...prev,
+                  displayName: e.target.value,
+                }));
+                setExportApproved(false);
+              }}
+              placeholder="Optional"
+            />
+          </div>
+          <div className="filter-field">
+            <label htmlFor="complaint-victim-contact" className="filter-label">
+              Preferred contact
+            </label>
+            <input
+              id="complaint-victim-contact"
+              type="text"
+              className="field-input"
+              value={victimDetails.contactInfo}
+              onChange={(e) => {
+                setVictimDetails((prev) => ({
+                  ...prev,
+                  contactInfo: e.target.value,
+                }));
+                setExportApproved(false);
+              }}
+              placeholder="Optional"
+            />
+          </div>
+        </div>
+        <div className="filter-field mt-3">
+          <label htmlFor="complaint-incident-note" className="filter-label">
+            Your incident summary note
+          </label>
+          <textarea
+            id="complaint-incident-note"
+            className="field-input"
+            rows={3}
+            value={victimDetails.incidentNote}
+            onChange={(e) => {
+              setVictimDetails((prev) => ({
+                ...prev,
+                incidentNote: e.target.value,
+              }));
+              setExportApproved(false);
+            }}
+            placeholder="Describe what happened in your own words (optional)"
+          />
+        </div>
+      </div>
+
+      {/* User-controlled evidence selection */}
+      <div className="state-panel mt-5" aria-label="Select evidence to include">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+          <h3>Select evidence to include</h3>
+          <span className="evidence-count">
+            {selectedMessageIds.length}/{savedCaseMessages.length} messages ·{' '}
+            {selectedMediaIds.length}/{caseMediaList.length} media
+          </span>
+        </div>
+        <p className="media-placeholder-meta mb-3">
+          Uncheck any message or image you do not want in the drafts or exported
+          package. Changing selection resets export approval.
+        </p>
+
+        {savedCaseMessages.length === 0 && caseMediaList.length === 0 ? (
+          <p className="media-placeholder-meta">
+            No saved messages or media are in this case yet.
+          </p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {savedCaseMessages.map((msg) => {
+              const checked = !excludedMessageIds.has(msg.id);
+              const isHeld =
+                detectionResults.get(msg.id)?.action === 'hold' &&
+                !options.includeHeldMessages;
+              const acc = accounts.find((a) => a.id === msg.accountId);
+              const preview = isHeld
+                ? HELD_MESSAGE_PLACEHOLDER
+                : (options.includeUnmaskedPrivateDetails
+                    ? msg.text
+                    : maskPrivateDetails(msg.text)
+                  ).slice(0, 72);
+              return (
+                <label key={msg.id} className="flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) => {
+                      setExcludedMessageIds((prev) => {
+                        const next = new Set(prev);
+                        if (e.target.checked) next.delete(msg.id);
+                        else next.add(msg.id);
+                        return next;
+                      });
+                      setExportApproved(false);
+                    }}
+                  />
+                  <span>
+                    <strong>
+                      {options.hideHandles
+                        ? 'Saved message'
+                        : acc?.handle ?? msg.accountId}
+                    </strong>{' '}
+                    ({formatFullTime(msg.claimedAt)}) — {preview}
+                    {msg.isSimulated ? ' · Simulated' : ''}
+                  </span>
+                </label>
+              );
+            })}
+
+            {caseMediaList.map((item) => {
+              const checked = !excludedMediaIds.has(item.id);
+              const isHeld = heldMediaIds.has(item.id);
+              const label = isHeld ? HELD_MEDIA_PLACEHOLDER : item.fileName;
+              return (
+                <label key={item.id} className="flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) => {
+                      setExcludedMediaIds((prev) => {
+                        const next = new Set(prev);
+                        if (e.target.checked) next.delete(item.id);
+                        else next.add(item.id);
+                        return next;
+                      });
+                      setExportApproved(false);
+                    }}
+                  />
+                  <span>
+                    <strong>Media:</strong> {label}
+                    {item.sha256
+                      ? ` · SHA-256: ${item.sha256.slice(0, 10)}…`
+                      : ' · Unhashed placeholder'}
+                    {item.isSimulated ? ' · Simulated' : ''}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Plain summary */}
       <div className="state-panel mt-5" aria-label="Plain summary">
         <h2 className="mb-2">Plain summary</h2>
         <ul className="case-plain-list">
           {pack.summaryLines.map((line, index) => (
             <li key={index}>{line}</li>
+          ))}
+        </ul>
+      </div>
+
+      {/* Harassment patterns & progression (only when real signals exist) */}
+      {pack.progressionHighlights.length > 0 && (
+        <div
+          className="state-panel mt-5"
+          aria-label="Behaviour patterns and progression"
+        >
+          <h2 className="mb-2">Behaviour patterns &amp; progression (signals only)</h2>
+          <p className="media-placeholder-meta mb-2">
+            Rule-based temporal signals derived from selected messages. Not
+            legal or technical proof.
+          </p>
+          <ul className="case-plain-list">
+            {pack.progressionHighlights.map((line, idx) => (
+              <li key={idx}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Evidence index & integrity status */}
+      <div className="state-panel mt-5" aria-label="Evidence index and integrity">
+        <h2 className="mb-2">Evidence index &amp; integrity</h2>
+        <p className="media-placeholder-meta mb-2">
+          Chain status: <strong>{pack.integritySummary.vaultStatus}</strong> ·
+          Sealed entries: {pack.integritySummary.recordCount} · Timestamp:{' '}
+          {pack.integritySummary.receiptStatus === 'timestamped'
+            ? `Timestamped (${pack.integritySummary.receiptServerTime})`
+            : 'Not yet timestamped'}
+        </p>
+        {pack.evidenceIndex.length === 0 ? (
+          <p style={{ color: 'var(--muted)' }}>
+            No evidence items are currently selected.
+          </p>
+        ) : (
+          <ul className="case-plain-list">
+            {pack.evidenceIndex.map((entry) => (
+              <li key={entry.id}>
+                <div style={{ fontWeight: 700 }}>
+                  {entry.id} · {entry.recordKind === 'media' ? 'Media' : 'Message'} ·{' '}
+                  {entry.label}
+                </div>
+                <div className="thread-subline">
+                  {entry.provenanceLabel} · {entry.verificationLabel}
+                  {entry.sha256 ? ` · SHA-256: ${entry.sha256.slice(0, 12)}…` : ''}
+                  {entry.manipulationSummary
+                    ? ` · ${entry.manipulationSummary}`
+                    : ''}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {/* Honest missing information & limitations */}
+      <div
+        className="state-panel mt-5"
+        aria-label="Missing information and limitations"
+      >
+        <h2 className="mb-2">Missing information &amp; limitations</h2>
+        <ul className="case-plain-list">
+          {pack.missingInformation.map((item, idx) => (
+            <li key={idx}>{item}</li>
           ))}
         </ul>
       </div>
@@ -415,6 +890,56 @@ export function ComplaintScreen({
             </button>
           )}
         </div>
+      </div>
+
+      {/* Explicit approval and local export package */}
+      <div
+        className="state-panel mt-5"
+        aria-label="Approve and export complaint package"
+      >
+        <h2 className="mb-2">Approve &amp; export complaint package</h2>
+        <p className="media-placeholder-meta mb-3">
+          Downloads are created locally on your device. VYRA never sends or
+          submits this package to any platform or portal.
+        </p>
+        <label className="flex items-start gap-2 mb-3">
+          <input
+            type="checkbox"
+            checked={exportApproved}
+            onChange={(e) => setExportApproved(e.target.checked)}
+          />
+          <span>
+            I have reviewed the selected evidence, redactions, and drafts above
+            and approve generating this local export package.
+          </span>
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={!exportApproved}
+            onClick={handleExportDocument}
+          >
+            Download complaint document (.txt)
+          </button>
+          <button
+            type="button"
+            className="btn btn-quiet btn-sm"
+            disabled={!exportApproved}
+            onClick={handleExportIndexJson}
+          >
+            Download evidence index (.json)
+          </button>
+        </div>
+        {exportStatus && (
+          <p
+            className="media-placeholder-meta mt-2"
+            role="status"
+            aria-live="polite"
+          >
+            {exportStatus}
+          </p>
+        )}
       </div>
 
       {copyPreview && (

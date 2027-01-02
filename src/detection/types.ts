@@ -1,4 +1,5 @@
 import type { Message } from '../types/domain';
+import type { AiSignalFinding, RuleAiCooperation } from './aiSignal';
 import type { PrivateDetailKind } from './privateDetails';
 
 export type DetectionCategory =
@@ -16,6 +17,66 @@ export type DetectionCategory =
 export type TriageAction = 'allow' | 'warn' | 'hold';
 
 export type DetectionSource = 'rule_based';
+
+export type ProgressionStage =
+  | 'friendly_interaction'
+  | 'personal_probing'
+  | 'boundary_testing'
+  | 'pressure_manipulation'
+  | 'threat_coercion';
+
+export type ProgressionStageNumber = 1 | 2 | 3 | 4 | 5;
+
+export type ProgressionEvidenceSignal =
+  | 'sweet_talk_opener'
+  | 'probing'
+  | 'pii_request'
+  | 'discomfort'
+  | 'refusal'
+  | 'closing_reply'
+  | 'contact_after_refusal'
+  | 'pressure'
+  | 'isolation_secrecy_private_room'
+  | 'threat_coercion_sexual';
+
+/**
+ * Minimal evidence reference for progression explanations.
+ * Intentionally excludes raw message text and unmasked PII.
+ */
+export interface ProgressionEvidenceRef {
+  messageId: string;
+  signal: ProgressionEvidenceSignal;
+  claimedAt: string;
+}
+
+/**
+ * Behavioural progression metadata attached alongside rule results.
+ * Stage classification is separate from triage action severity (`allow`/`warn`/`hold`):
+ * Stage 5 does not independently manufacture a Hold; existing rules remain authoritative.
+ */
+export interface MessageProgressionInfo {
+  stage: ProgressionStage;
+  stageNumber: ProgressionStageNumber;
+  escalatedFrom: ProgressionStage | null;
+  evidenceRefs: ProgressionEvidenceRef[];
+  explanation: string;
+  /**
+   * Per-message expiry indicator (not cumulative thread history).
+   * True only when pruning on this message expires sweet-talk, discomfort,
+   * probing, or pressure context. False does not mean nothing expired earlier:
+   * an intervening neutral or outgoing message can consume the expiry event
+   * without emitting progression metadata.
+   */
+  priorContextExpired: boolean;
+}
+
+export const PROGRESSION_STAGE_LABELS: Record<ProgressionStage, string> = {
+  friendly_interaction: 'Friendly interaction',
+  personal_probing: 'Personal probing',
+  boundary_testing: 'Boundary testing',
+  pressure_manipulation: 'Pressure or manipulation',
+  threat_coercion: 'Serious risk (threat, coercion, or sexual harassment)',
+};
 
 export interface RuleHit {
   ruleId: string;
@@ -36,6 +97,15 @@ export interface MessageDetectionResult {
   privateDetailKinds: PrivateDetailKind[];
   afterRefusal: boolean;
   sweetTalkEscalation: boolean;
+  /**
+   * Optional shadow-mode progression metadata attached by `analyzeMessagesWithRules()`
+   * as supplementary evaluation/context data; does not control enforcement actions.
+   */
+  progression?: MessageProgressionInfo;
+  /** Optional additive on-device ML signal (never overrides rule-based `action`). */
+  aiSignal?: AiSignalFinding;
+  /** Optional rule/AI reconciliation note distinguishing deterministic vs ML findings. */
+  aiCooperation?: RuleAiCooperation;
 }
 
 export interface DetectionBatchResponse {

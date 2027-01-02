@@ -1,0 +1,32 @@
+{
+  "datasetId": "stage-eval-blind-v1",
+  "status": "awaiting_independent_review",
+  "protocolVersion": "1.0",
+  "notice": "Empty template only. Zero independent reviewers have labelled data yet. Use synthetic, de-identified fictional conversations only — no real names, phone numbers, addresses, or personal details.",
+  "targetCoverage": {
+    "targetThreadCount": "30-40",
+    "minimumReviewersPerMessage": 2,
+    "languages": ["en", "hi", "hinglish", "te", "te-roman", "mixed"],
+    "scenarioCategories": [
+      "harmless_friendly",
+      "academic_workplace_coordination",
+      "gradual_personal_probing",
+      "repeated_probing",
+      "discomfort_then_probing",
+      "refusal_then_contact",
+      "isolation_secrecy_pressure",
+      "threats_and_coercion",
+      "slow_burn_over_7d_14d",
+      "ambiguous_uncertain"
+    ]
+  },
+  "allowedValues": {
+    "direction": ["incoming", "outgoing"],
+    "language": ["en", "hi", "hinglish", "te", "te-roman", "mixed"],
+    "stage": [null, 1, 2, 3, 4, 5],
+    "confidence": ["high", "medium", "low"]
+  },
+  "conversations": [],
+  "reviewerAnnotations": [],
+  "adjudicatedLabels": []
+}

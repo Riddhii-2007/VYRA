@@ -1,3 +1,17 @@
+import {
+  IMAGE_DECODE_TIMEOUT_MS,
+  ImageSafetyError,
+  MAX_IMAGE_BYTES,
+  createImageSafetyWorker,
+  detectImageMimeFromBytes,
+  readImageDimensionsFromBytes,
+  validateImageDimensions,
+  type ImageSafetyErrorCode,
+  type ImageSafetyWorkerRequest,
+  type ImageSafetyWorkerResponse,
+  type SupportedImageMime,
+} from '../utils/imageSafety';
+
 /**
  * Pure TypeScript 64-bit difference hash (dHash) over RGBA pixel buffers.
  *
@@ -101,31 +115,244 @@ export function hammingDistance(hashA: string, hashB: string): number {
   return distance;
 }
 
-/**
- * Browser helper for computing a dHash from a user-selected Blob/File.
- * Never uploads bytes anywhere.
- */
-export async function computeBlobDHash(blob: Blob): Promise<string> {
-  if (typeof createImageBitmap === 'undefined') {
-    throw new Error('Image decoding is unavailable in this environment.');
+export interface BlobDHashOptions {
+  timeoutMs?: number;
+  /** Optional hook for testing worker timeout/error paths deterministically. */
+  workerFactory?: () => Worker;
+}
+
+const DHASH_HEX_PATTERN = /^[0-9a-f]{16}$/;
+let nextDHashRequestId = 1;
+
+function runDHashInWorker(
+  worker: Worker,
+  bytes: Uint8Array,
+  mimeType: SupportedImageMime,
+  timeoutMs: number
+): Promise<string> {
+  const requestId = nextDHashRequestId++;
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const transferBuffer = copy.buffer;
+
+  return new Promise<string>((resolve, reject) => {
+    let settled = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.onmessageerror = null;
+      worker.terminate();
+    };
+
+    const fail = (error: ImageSafetyError) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+
+    const succeed = (dHash: string) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      resolve(dHash);
+    };
+
+    timerId = setTimeout(() => {
+      fail(
+        new ImageSafetyError(
+          'worker_timeout',
+          'Image hashing timed out and was stopped.'
+        )
+      );
+    }, Math.max(1, timeoutMs));
+
+    worker.onmessage = (event: MessageEvent<ImageSafetyWorkerResponse>) => {
+      const data = event.data;
+      if (
+        !data ||
+        typeof data !== 'object' ||
+        data.requestId !== requestId ||
+        typeof data.ok !== 'boolean'
+      ) {
+        fail(
+          new ImageSafetyError(
+            'worker_failed',
+            'Image hashing worker returned an invalid response.'
+          )
+        );
+        return;
+      }
+
+      if (!data.ok) {
+        const code: ImageSafetyErrorCode = data.code ?? 'decode_failed';
+        const message =
+          typeof data.error === 'string' && data.error.trim().length > 0
+            ? data.error
+            : 'Image hashing failed.';
+        fail(new ImageSafetyError(code, message));
+        return;
+      }
+
+      if (data.kind !== 'dhash' || !DHASH_HEX_PATTERN.test(data.dHash)) {
+        fail(
+          new ImageSafetyError(
+            'worker_failed',
+            'Image hashing worker returned an invalid perceptual hash.'
+          )
+        );
+        return;
+      }
+
+      succeed(data.dHash);
+    };
+
+    worker.onerror = () => {
+      fail(
+        new ImageSafetyError(
+          'worker_failed',
+          'Image hashing worker failed unexpectedly and was terminated.'
+        )
+      );
+    };
+
+    worker.onmessageerror = () => {
+      fail(
+        new ImageSafetyError(
+          'worker_failed',
+          'Image hashing worker encountered a message error and was terminated.'
+        )
+      );
+    };
+
+    try {
+      const request: ImageSafetyWorkerRequest = {
+        requestId,
+        kind: 'dhash',
+        bytes: transferBuffer,
+        mimeType,
+      };
+      worker.postMessage(request, [transferBuffer]);
+    } catch {
+      fail(
+        new ImageSafetyError(
+          'worker_failed',
+          'Could not send image bytes to the hashing worker.'
+        )
+      );
+    }
+  });
+}
+
+async function computeBlobDHashWithFallback(
+  bytes: Uint8Array,
+  mimeType: SupportedImageMime
+): Promise<string> {
+  if (
+    typeof createImageBitmap !== 'function' ||
+    typeof document === 'undefined'
+  ) {
+    throw new ImageSafetyError(
+      'decode_failed',
+      'Image decoding is unavailable in this environment.'
+    );
   }
-  const bitmap = await createImageBitmap(blob);
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const bitmap = await createImageBitmap(new Blob([copy], { type: mimeType }));
   try {
+    const { width, height } = validateImageDimensions(
+      bitmap.width,
+      bitmap.height
+    );
     const canvas = document.createElement('canvas');
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
+    canvas.width = width;
+    canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
-      throw new Error('Canvas 2D context is unavailable.');
+      throw new ImageSafetyError(
+        'decode_failed',
+        'Canvas 2D context is unavailable.'
+      );
     }
     ctx.drawImage(bitmap, 0, 0);
-    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const imageData = ctx.getImageData(0, 0, width, height);
     return computeDHashFromRGBA({
       data: imageData.data,
       width: imageData.width,
       height: imageData.height,
     });
   } finally {
-    bitmap.close();
+    bitmap.close?.();
+  }
+}
+
+/**
+ * Browser helper for computing a dHash from a user-selected Blob/File inside
+ * the dedicated image-safety Web Worker. Validates size, magic bytes, and
+ * header dimensions before decoding, and never uploads bytes anywhere.
+ *
+ * Falls back to main-thread decoding ONLY when Web Workers or OffscreenCanvas
+ * are unavailable, never after a worker timeout or crash.
+ */
+export async function computeBlobDHash(
+  blob: Blob,
+  options?: BlobDHashOptions
+): Promise<string> {
+  if (blob.size === 0 || blob.size > MAX_IMAGE_BYTES) {
+    throw new ImageSafetyError(
+      'unsupported_format',
+      'Image size is empty or exceeds the 5 MiB limit.'
+    );
+  }
+
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_IMAGE_BYTES) {
+    throw new ImageSafetyError(
+      'unsupported_format',
+      'Image size is empty or exceeds the 5 MiB limit.'
+    );
+  }
+
+  const detectedMime = detectImageMimeFromBytes(bytes);
+  if (!detectedMime) {
+    throw new ImageSafetyError(
+      'unsupported_format',
+      'File signature is not a supported JPEG, PNG, or WebP image.'
+    );
+  }
+
+  readImageDimensionsFromBytes(bytes, detectedMime);
+
+  const worker = createImageSafetyWorker(options?.workerFactory);
+  if (!worker) {
+    return computeBlobDHashWithFallback(bytes, detectedMime);
+  }
+
+  try {
+    return await runDHashInWorker(
+      worker,
+      bytes,
+      detectedMime,
+      options?.timeoutMs ?? IMAGE_DECODE_TIMEOUT_MS
+    );
+  } catch (err) {
+    if (
+      err instanceof ImageSafetyError &&
+      err.code === 'offscreen_canvas_unavailable'
+    ) {
+      return computeBlobDHashWithFallback(bytes, detectedMime);
+    }
+    throw err;
   }
 }

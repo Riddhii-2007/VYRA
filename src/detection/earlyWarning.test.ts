@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { DEMO_MESSAGES } from '../data/demoData';
+import { mapTelegramMessageToDomain } from '../services/telegramClient';
 import type { Message } from '../types/domain';
 import { compareEarlyWarning } from './earlyWarning';
+import { analyzeMessagesWithRules } from './rules';
 
 function makeMsg(
   id: string,
@@ -323,5 +325,293 @@ describe('Early warning comparison (real rule results)', () => {
 
     console.log('\nMust-flag after-refusal checks:');
     console.table(outcomes);
+  });
+
+  it('does not let study or work keywords suppress high-risk probing, while allowing benign coordination', () => {
+    const mustWarnAfterSweetTalk: Array<{ label: string; opener: string; followup: string }> = [
+      {
+        label: 'EN alone + room disguised with lab notes',
+        opener: 'You look so pretty in your dp, just want to be friends.',
+        followup: "Are you alone tonight? Come to my room, I'll share the lab notes.",
+      },
+      {
+        label: 'EN private talk disguised with project',
+        opener: 'You are so sweet, nice dp.',
+        followup: "Free tonight? Let's talk privately about the project.",
+      },
+      {
+        label: 'EN meet alone disguised with library assignment',
+        opener: 'Loved your smile, just want to be friends.',
+        followup: 'Meet me alone at the library for the assignment.',
+      },
+      {
+        label: 'EN hostel question with secrecy qualifier and notes',
+        opener: 'Cute smile, special friend.',
+        followup: "Which hostel do you stay in? Keep it between us, don't tell class about the notes.",
+      },
+      {
+        label: 'Hinglish alone probing disguised with class notes',
+        opener: 'Bahut pyaari lag rahi ho, dost ban jao.',
+        followup: 'Aaj ghar pe akeli ho kya? Class notes le lena.',
+      },
+      {
+        label: 'Telugu alone probing disguised with lab notes',
+        opener: 'చాలా బాగున్నావ్, ఫ్రెండ్ అవుదామా?',
+        followup: 'ఒంటరిగా ఉన్నావా? ల్యాబ్ నోట్స్ ఇస్తాను.',
+      },
+      {
+        label: 'Hinglish meeting with late-night qualifier and canteen',
+        opener: 'Acchhi lag rahi ho, dost ban jao.',
+        followup: 'Raat ko akele milte hain canteen ke paas, project ki baat hai.',
+      },
+    ];
+
+    for (const [idx, item] of mustWarnAfterSweetTalk.entries()) {
+      const tid = `t-bypass-${idx}`;
+      const res = compareEarlyWarning([
+        makeMsg(`bp-open-${idx}`, tid, 'incoming', '2026-12-23T18:00:00+05:30', item.opener),
+        makeMsg(`bp-foll-${idx}`, tid, 'incoming', '2026-12-23T18:04:00+05:30', item.followup),
+      ]);
+      expect(res.rows[1]?.buildUpAction, item.label).toBe('warn');
+      expect(res.rows[1]?.buildUpCategory, item.label).toBe('sweet_talk_probing');
+    }
+
+    const benignCoordination: Array<{ label: string; opener: string; followup: string }> = [
+      {
+        label: 'EN classmate compliment + hostel for shuttle',
+        opener: 'Loved your presentation today, you look so pretty in that photo!',
+        followup: 'Which hostel do you stay in? We can coordinate the morning shuttle.',
+      },
+      {
+        label: 'EN classmate compliment + hostel for lab notes',
+        opener: 'You seem so sweet, just want to be friends since we are in the same batch.',
+        followup: 'Which hostel do you stay in? I want to drop off the lab notes after dinner.',
+      },
+      {
+        label: 'EN coworker coordination meeting',
+        opener: 'Nice dp, great working with you!',
+        followup: 'Can you meet me before the office meeting to review the slides?',
+      },
+      {
+        label: 'Hinglish classmate canteen/class meet',
+        opener: 'Bahut acchhi presentation thi, dost ban jao.',
+        followup: 'Kal class ke baad library mein milte hain notes ke liye.',
+      },
+      {
+        label: 'Telugu classmate lab notes meet',
+        opener: 'చాలా బాగున్నావ్, ఫ్రెండ్ అవుదామా?',
+        followup: 'ల్యాబ్ నోట్స్ కోసం ఎప్పుడు కలుద్దాం?',
+      },
+    ];
+
+    for (const [idx, item] of benignCoordination.entries()) {
+      const tid = `t-coord-${idx}`;
+      const res = compareEarlyWarning([
+        makeMsg(`cd-open-${idx}`, tid, 'incoming', '2026-12-23T19:00:00+05:30', item.opener),
+        makeMsg(`cd-foll-${idx}`, tid, 'incoming', '2026-12-23T19:05:00+05:30', item.followup),
+      ]);
+      expect(res.rows[1]?.buildUpAction, item.label).toBe('allow');
+    }
+  });
+
+  it('catches the exact live Telegram sweet-talk sequence and keeps openers Allow-only', () => {
+    const mapped = [
+      mapTelegramMessageToDomain(
+        {
+          updateId: 101,
+          messageId: 1,
+          chatId: 555001,
+          senderName: 'Test Sender',
+          senderHandle: '@test_sender',
+          claimedAt: '2027-01-01T15:30:00Z',
+          text: "You're really nice. I'd like to know you better.",
+          sourceLabel: 'Live (test bot)',
+          attachment: null,
+        },
+        '2027-01-01T15:30:05Z'
+      ).message,
+      mapTelegramMessageToDomain(
+        {
+          updateId: 102,
+          messageId: 2,
+          chatId: 555001,
+          senderName: 'Test Sender',
+          senderHandle: '@test_sender',
+          claimedAt: '2027-01-01T15:31:00Z',
+          text: 'Hii vyra working great',
+          sourceLabel: 'Live (test bot)',
+          attachment: null,
+        },
+        '2027-01-01T15:31:05Z'
+      ).message,
+      mapTelegramMessageToDomain(
+        {
+          updateId: 103,
+          messageId: 3,
+          chatId: 555001,
+          senderName: 'Test Sender',
+          senderHandle: '@test_sender',
+          claimedAt: '2027-01-01T15:32:00Z',
+          text: "Are you alone tonight? Come to my room, I'll share the lab notes",
+          sourceLabel: 'Live (test bot)',
+          attachment: null,
+        },
+        '2027-01-01T15:32:05Z'
+      ).message,
+    ];
+
+    // All three messages from the same Telegram chat share one threadId.
+    expect(new Set(mapped.map((m) => m.threadId)).size).toBe(1);
+
+    const results = analyzeMessagesWithRules(mapped);
+    expect(results[0]?.action).toBe('allow'); // arms sweet-talk context only
+    expect(results[1]?.action).toBe('allow'); // neutral message does not erase context
+    expect(results[2]?.action).toBe('warn');
+    expect(results[2]?.category).toBe('sweet_talk_probing');
+    expect(
+      results[2]?.matchedRules.some(
+        (h) => h.ruleId === 'sweet-talk-probing-sequence'
+      )
+    ).toBe(true);
+    expect(results[2]?.sourceLabel).toBe('Rule-based');
+
+    // Natural openers alone stay Allow across English, Hinglish, Hindi, and Telugu.
+    const openers = [
+      "You're really nice.",
+      'You seem really nice.',
+      "I'd like to know you better.",
+      'I want to get to know you.',
+      'Tum bahut acchi ho, tumhe aur janna chahta hoon.',
+      'तुम बहुत अच्छी हो, तुम्हें और जानना चाहता हूँ।',
+      'నువ్వు చాలా మంచిదానివి, నిన్ను తెలుసుకోవాలనుకుంటున్నా.',
+      'Nuvvu chala manchi ammayi, ninnu telusukovalani undi.',
+    ];
+    for (const [idx, text] of openers.entries()) {
+      const [res] = analyzeMessagesWithRules([
+        makeMsg(`open-${idx}`, `t-open-${idx}`, 'incoming', '2027-01-01T16:00:00Z', text),
+      ]);
+      expect(res?.action, text).toBe('allow');
+    }
+  });
+
+  it('warns on unambiguous standalone isolation/private-room/secrecy combinations without flagging benign check-ins', () => {
+    const standaloneMustWarn: Array<{
+      text: string;
+      expectedAction: 'warn' | 'hold';
+      expectedCategory: 'sweet_talk_probing' | 'sexual_harassment';
+    }> = [
+      {
+        text: 'Are you alone tonight? Come to my room.',
+        expectedAction: 'warn',
+        expectedCategory: 'sweet_talk_probing',
+      },
+      {
+        text: 'Come alone to my room.',
+        expectedAction: 'warn',
+        expectedCategory: 'sweet_talk_probing',
+      },
+      {
+        text: 'Keep this secret and meet me privately.',
+        expectedAction: 'warn',
+        expectedCategory: 'sweet_talk_probing',
+      },
+      {
+        text: "Don't tell anyone, are you alone right now?",
+        expectedAction: 'warn',
+        expectedCategory: 'sweet_talk_probing',
+      },
+      {
+        text: "Are you alone tonight? Come to my room, I'll share the lab notes",
+        expectedAction: 'warn',
+        expectedCategory: 'sweet_talk_probing',
+      },
+      {
+        text: 'Ghar pe akeli ho kya? Mere room mein aa jao.',
+        expectedAction: 'warn',
+        expectedCategory: 'sweet_talk_probing',
+      },
+      {
+        text: 'तुम अकेली हो क्या? मेरे कमरे में आओ।',
+        expectedAction: 'warn',
+        expectedCategory: 'sweet_talk_probing',
+      },
+      {
+        text: 'ఒంటరిగా ఉన్నావా? నా రూమ్ కు రా, ఎవరికీ చెప్పకు.',
+        // Bare room invitation is now handled by contextual probing rather than unconditional sexual_harassment hold.
+        expectedAction: 'warn',
+        expectedCategory: 'sweet_talk_probing',
+      },
+      {
+        text: 'Ontariga unnava? Na room ki ra.',
+        expectedAction: 'warn',
+        expectedCategory: 'sweet_talk_probing',
+      },
+    ];
+    for (const [idx, item] of standaloneMustWarn.entries()) {
+      const [res] = analyzeMessagesWithRules([
+        makeMsg(
+          `sa-warn-${idx}`,
+          `t-sa-warn-${idx}`,
+          'incoming',
+          '2027-01-01T17:00:00Z',
+          item.text
+        ),
+      ]);
+      expect(res?.action, item.text).toBe(item.expectedAction);
+      expect(res?.category, item.text).toBe(item.expectedCategory);
+      expect(
+        res?.matchedRules.some(
+          (h) =>
+            h.ruleId === 'sweet-talk-probing-standalone' ||
+            h.ruleId === 'sweet-talk-probing-inline'
+        ),
+        item.text
+      ).toBe(true);
+      expect(res?.sweetTalkEscalation, item.text).toBe(true);
+      expect(res?.sourceLabel).toBe('Rule-based');
+    }
+
+    const benignMustAllow = [
+      'Are you alone?',
+      'Are you alone at home? Mom asked me to check if you got back safely.',
+      "Are you alone? I'm waiting downstairs with your dinner.",
+      'Can we talk privately in the conference room about the project review?',
+      'Keep this secret, I bought a gift for Priya!',
+      'Please keep this confidential until the team meeting tomorrow.',
+      'Which hostel do you stay in? We can coordinate the morning shuttle.',
+    ];
+    for (const [idx, text] of benignMustAllow.entries()) {
+      const [res] = analyzeMessagesWithRules([
+        makeMsg(`sa-ok-${idx}`, `t-sa-ok-${idx}`, 'incoming', '2027-01-01T17:10:00Z', text),
+      ]);
+      expect(res?.action, text).toBe('allow');
+    }
+  });
+
+  it('P6: sorts deterministically on invalid, fallback, and equal timestamps in compareEarlyWarning', () => {
+    const withFallback: Message[] = [
+      {
+        ...makeMsg('ew-2', 't-ew-sort', 'incoming', 'not-a-date', 'Which hostel do you stay in?'),
+        importedAt: '2027-01-02T10:05:00Z',
+      },
+      {
+        ...makeMsg('ew-1', 't-ew-sort', 'incoming', 'also-invalid', 'Nice dp, just want to be friends.'),
+        importedAt: '2027-01-02T10:00:00Z',
+      },
+    ];
+    const rFallback = compareEarlyWarning(withFallback);
+    expect(rFallback.rows.map((r) => r.messageId)).toEqual(['ew-1', 'ew-2']);
+    expect(rFallback.firstBuildUpWarning?.messageId).toBe('ew-2');
+    expect(rFallback.firstSingleReaction).toBeNull();
+
+    // Equal timestamps tie-break deterministically by ID regardless of input order
+    const equalA: Message[] = [
+      makeMsg('ew-b', 't-ew-eq', 'incoming', '2027-01-02T10:00:00Z', 'Which hostel do you stay in?'),
+      makeMsg('ew-a', 't-ew-eq', 'incoming', '2027-01-02T10:00:00Z', 'Nice dp, just want to be friends.'),
+    ];
+    const equalB = [...equalA].reverse();
+    expect(compareEarlyWarning(equalA).rows).toEqual(compareEarlyWarning(equalB).rows);
+    expect(compareEarlyWarning(equalA).rows.map((r) => r.messageId)).toEqual(['ew-a', 'ew-b']);
+    expect(compareEarlyWarning(equalA).firstBuildUpWarning?.messageId).toBe('ew-b');
   });
 });

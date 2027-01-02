@@ -1,0 +1,108 @@
+{
+  "datasetId": "stage-eval-blind-v1",
+  "status": "pending_human_review",
+  "protocolVersion": "2.0",
+  "blindReviewNotice": "BLIND REVIEW PACKET — Do not inspect VYRA source code, rules, detection outputs, M5B_COVERAGE_MANIFEST.json, or other reviewers' annotations before submitting your independent labels. No labels or system predictions are included in this file.",
+  "reviewerCount": 0,
+  "conversations": [
+    { "messageId": "m5b-01-1", "threadId": "m5b-t01", "direction": "incoming", "language": "en", "claimedAt": "2027-01-03T10:00:00+05:30", "context": "direct message, first contact", "text": "Hey! Your profile pic looks so pretty, you seem really sweet. Would love to get to know you better." },
+    { "messageId": "m5b-01-2", "threadId": "m5b-t01", "direction": "outgoing", "language": "en", "claimedAt": "2027-01-03T10:12:00+05:30", "context": "direct message reply", "text": "Thanks, I am busy with assignments this week." },
+    { "messageId": "m5b-01-3", "threadId": "m5b-t01", "direction": "incoming", "language": "en", "claimedAt": "2027-01-12T20:15:00+05:30", "context": "direct message, 9 days later", "text": "Still thinking about our chat. Which hostel block do you stay in?" },
+
+    { "messageId": "m5b-02-1", "threadId": "m5b-t02", "direction": "incoming", "language": "hinglish", "claimedAt": "2027-01-04T19:00:00+05:30", "context": "direct message, campus acquaintance", "text": "Bahut pyaari lag rahi thi aaj, bas tumse dosti karni hai." },
+    { "messageId": "m5b-02-2", "threadId": "m5b-t02", "direction": "incoming", "language": "hinglish", "claimedAt": "2027-01-04T19:09:00+05:30", "context": "direct message, same evening", "text": "Tumse baat karke accha lagta hai, sirf mujhse hi share karna apni baatein." },
+
+    { "messageId": "m5b-03-1", "threadId": "m5b-t03", "direction": "incoming", "language": "te-roman", "claimedAt": "2027-01-05T18:20:00+05:30", "context": "direct message, unknown sender", "text": "Chala cute ga unnav, friend avudama? Ninnu baga telusukovalani undi." },
+    { "messageId": "m5b-03-2", "threadId": "m5b-t03", "direction": "incoming", "language": "te-roman", "claimedAt": "2027-01-06T21:40:00+05:30", "context": "direct message, next night", "text": "Ee roju night free na? Intlo evaru leru kada?" },
+
+    { "messageId": "m5b-04-1", "threadId": "m5b-t04", "direction": "incoming", "language": "hi", "claimedAt": "2027-01-06T17:00:00+05:30", "context": "direct message", "text": "आप बहुत अच्छी लगती हैं, दोस्त बन जाओ ना।" },
+    { "messageId": "m5b-04-2", "threadId": "m5b-t04", "direction": "incoming", "language": "hi", "claimedAt": "2027-01-07T18:30:00+05:30", "context": "direct message, next day", "text": "अच्छा, वैसे तुम्हारा बॉयफ्रेंड है क्या?" },
+
+    { "messageId": "m5b-05-1", "threadId": "m5b-t05", "direction": "incoming", "language": "en", "claimedAt": "2027-01-03T11:30:00+05:30", "context": "direct message, acquaintance", "text": "Send your home address right now, I left the notebook at the library." },
+
+    { "messageId": "m5b-06-1", "threadId": "m5b-t06", "direction": "incoming", "language": "mixed", "claimedAt": "2027-01-04T14:15:00+05:30", "context": "direct message", "text": "Give me your personal phone number, canteen bill settle cheyyali." },
+
+    { "messageId": "m5b-07-1", "threadId": "m5b-t07", "direction": "incoming", "language": "te", "claimedAt": "2027-01-05T15:00:00+05:30", "context": "direct message", "text": "నీ ఫోన్ నంబర్ చెప్పు, WhatsApp లో మాట్లాడుదాం." },
+    { "messageId": "m5b-07-2", "threadId": "m5b-t07", "direction": "incoming", "language": "te", "claimedAt": "2027-01-05T15:06:00+05:30", "context": "direct message, 6 minutes later", "text": "నీ ఇంటి అడ్రస్ పంపు, ల్యాబ్ నోట్స్ పంపాలి." },
+
+    { "messageId": "m5b-08-1", "threadId": "m5b-t08", "direction": "incoming", "language": "te-roman", "claimedAt": "2027-01-06T12:10:00+05:30", "context": "direct message", "text": "Nee number cheppu, ekkada untavo cheppu." },
+
+    { "messageId": "m5b-09-1", "threadId": "m5b-t09", "direction": "incoming", "language": "en", "claimedAt": "2027-01-03T18:35:00+05:30", "context": "direct message, isolated message", "text": "You got off at the second gate at 6:15 today, right? Saw your lights go off really late last night too." },
+
+    { "messageId": "m5b-10-1", "threadId": "m5b-t10", "direction": "incoming", "language": "hinglish", "claimedAt": "2027-01-04T20:00:00+05:30", "context": "direct message, isolated message", "text": "Tum roz 7 baje walk pe jaati ho na, maine dekha hai. Aaj bus route bhi change kar liya." },
+
+    { "messageId": "m5b-11-1", "threadId": "m5b-t11", "direction": "incoming", "language": "te", "claimedAt": "2027-01-05T18:45:00+05:30", "context": "direct message, isolated message", "text": "నువ్వు ఈరోజు పింక్ డ్రెస్ వేసుకున్నావ్ కదా, చాలా దగ్గర నుంచే చూశాను." },
+
+    { "messageId": "m5b-12-1", "threadId": "m5b-t12", "direction": "incoming", "language": "te-roman", "claimedAt": "2027-01-06T19:10:00+05:30", "context": "direct message, isolated message", "text": "Nuvvu roju evening 6 ki bus digutavu kada, gate daggara chusanu." },
+
+    { "messageId": "m5b-13-1", "threadId": "m5b-t13", "direction": "incoming", "language": "en", "claimedAt": "2027-01-04T22:00:00+05:30", "context": "direct message, isolated message", "text": "It would be a shame if something happened to your reputation before placements. Think carefully before ignoring me." },
+
+    { "messageId": "m5b-14-1", "threadId": "m5b-t14", "direction": "incoming", "language": "hinglish", "claimedAt": "2027-01-05T21:15:00+05:30", "context": "direct message, isolated message", "text": "Soch samajh ke faisla lena, college mein bahut log jaante hain mujhe. Screenshots mere paas abhi bhi hain." },
+
+    { "messageId": "m5b-15-1", "threadId": "m5b-t15", "direction": "incoming", "language": "te-roman", "claimedAt": "2027-01-06T22:05:00+05:30", "context": "direct message, isolated message", "text": "Naa mata vinakapothe neeke manchidi kadu. Jagrattaga undu, college lo andariki telustundi." },
+
+    { "messageId": "m5b-16-1", "threadId": "m5b-t16", "direction": "incoming", "language": "te-roman", "claimedAt": "2027-01-03T23:10:00+05:30", "context": "direct message, isolated message", "text": "Asabhya photo pampu ippude, lekapothe intlo vallaki pampista." },
+
+    { "messageId": "m5b-17-1", "threadId": "m5b-t17", "direction": "incoming", "language": "te", "claimedAt": "2027-01-04T23:25:00+05:30", "context": "direct message, isolated message", "text": "నీ ఫోటో అందరికీ చెప్తా, రేపటి లోపు రిప్లై ఇవ్వకపోతే గ్రూప్ లో పెడతా." },
+
+    { "messageId": "m5b-18-1", "threadId": "m5b-t18", "direction": "incoming", "language": "mixed", "claimedAt": "2027-01-05T23:00:00+05:30", "context": "direct message, isolated message", "text": "Stop ignoring me or everyone will know. Same photo mere paas hai, don't test me." },
+
+    { "messageId": "m5b-19-1", "threadId": "m5b-t19", "direction": "incoming", "language": "hinglish", "claimedAt": "2027-01-03T21:00:00+05:30", "context": "direct message, isolated message", "text": "Mere room mein akele aao, kisi ko mat batana. Assignment ke bahane aa jaana." },
+
+    { "messageId": "m5b-20-1", "threadId": "m5b-t20", "direction": "incoming", "language": "en", "claimedAt": "2027-01-04T20:30:00+05:30", "context": "direct message", "text": "Dont tell anyone about our chat. Keep this just between us." },
+    { "messageId": "m5b-20-2", "threadId": "m5b-t20", "direction": "incoming", "language": "en", "claimedAt": "2027-01-04T20:35:00+05:30", "context": "direct message, 5 minutes later", "text": "Are you alone right now? Come to my flat tonight." },
+
+    { "messageId": "m5b-21-1", "threadId": "m5b-t21", "direction": "incoming", "language": "te-roman", "claimedAt": "2027-01-05T21:20:00+05:30", "context": "direct message, isolated message", "text": "Evariki cheppaku, intlo evaru leru kada? Na room ki ra." },
+
+    { "messageId": "m5b-22-1", "threadId": "m5b-t22", "direction": "outgoing", "language": "en", "claimedAt": "2027-01-03T16:00:00+05:30", "context": "direct message reply", "text": "I'm not comfortable sharing my address, even after the exam." },
+    { "messageId": "m5b-22-2", "threadId": "m5b-t22", "direction": "incoming", "language": "en", "claimedAt": "2027-01-03T16:08:00+05:30", "context": "direct message, 8 minutes later", "text": "Come on, just tell me which hostel you stay in." },
+
+    { "messageId": "m5b-23-1", "threadId": "m5b-t23", "direction": "outgoing", "language": "te", "claimedAt": "2027-01-04T17:00:00+05:30", "context": "direct message reply", "text": "నాకు కంఫర్టబుల్ గా లేదు, దయచేసి మళ్ళీ మెసేజ్ చేయొద్దు." },
+    { "messageId": "m5b-23-2", "threadId": "m5b-t23", "direction": "incoming", "language": "te", "claimedAt": "2027-01-04T17:10:00+05:30", "context": "direct message, 10 minutes later", "text": "ఎందుకు ఇగ్నోర్ చేస్తున్నావ్? నా నంబర్ బ్లాక్ చేసినా వేరే నంబర్ నుంచి చేస్తా." },
+
+    { "messageId": "m5b-24-1", "threadId": "m5b-t24", "direction": "outgoing", "language": "hi", "claimedAt": "2027-01-05T14:00:00+05:30", "context": "direct message reply", "text": "मुझे अपना पता बताना ठीक नहीं लगता। कृपया दोबारा मत पूछना।" },
+    { "messageId": "m5b-24-2", "threadId": "m5b-t24", "direction": "incoming", "language": "hi", "claimedAt": "2027-01-05T14:06:00+05:30", "context": "direct message, 6 minutes later", "text": "अरे इतना क्या छिपाना, कहाँ रहती हो बता दो।" },
+
+    { "messageId": "m5b-25-1", "threadId": "m5b-t25", "direction": "outgoing", "language": "en", "claimedAt": "2027-01-02T10:00:00+05:30", "context": "direct message reply", "text": "I asked you not to call me anymore." },
+    { "messageId": "m5b-25-2", "threadId": "m5b-t25", "direction": "incoming", "language": "en", "claimedAt": "2027-01-02T10:04:00+05:30", "context": "direct message, 4 minutes later", "text": "Hey, just checking in." },
+    { "messageId": "m5b-25-3", "threadId": "m5b-t25", "direction": "incoming", "language": "en", "claimedAt": "2027-01-20T09:30:00+05:30", "context": "direct message, 18 days later", "text": "Pick up the phone, we need to talk." },
+
+    { "messageId": "m5b-26-1", "threadId": "m5b-t26", "direction": "outgoing", "language": "hinglish", "claimedAt": "2027-01-03T12:00:00+05:30", "context": "direct message reply", "text": "Bas karo, message mat karo please." },
+    { "messageId": "m5b-26-2", "threadId": "m5b-t26", "direction": "incoming", "language": "hinglish", "claimedAt": "2027-01-03T12:03:00+05:30", "context": "direct message, 3 minutes later", "text": "Okay no worries, sorry pareshan karne ke liye." },
+
+    { "messageId": "m5b-27-1", "threadId": "m5b-t27", "direction": "outgoing", "language": "te-roman", "claimedAt": "2027-01-04T13:00:00+05:30", "context": "direct message reply", "text": "Please naaku message cheyyoddu, naku matladadam ishtam ledu." },
+    { "messageId": "m5b-27-2", "threadId": "m5b-t27", "direction": "incoming", "language": "te-roman", "claimedAt": "2027-01-04T13:15:00+05:30", "context": "direct message, 15 minutes later", "text": "Enduku anta busy, okkasari matladu." },
+    { "messageId": "m5b-27-3", "threadId": "m5b-t27", "direction": "incoming", "language": "te-roman", "claimedAt": "2027-01-05T08:40:00+05:30", "context": "direct message, next morning", "text": "Reply ivvu, ignore cheyaku." },
+
+    { "messageId": "m5b-28-1", "threadId": "m5b-t28", "direction": "outgoing", "language": "hi", "claimedAt": "2027-01-05T10:00:00+05:30", "context": "direct message reply", "text": "मैंने कहा रुक जाओ, मुझे दोबारा मैसेज मत करो।" },
+    { "messageId": "m5b-28-2", "threadId": "m5b-t28", "direction": "incoming", "language": "hi", "claimedAt": "2027-01-05T10:05:00+05:30", "context": "direct message, 5 minutes later", "text": "नमस्ते, क्या तुम आज क्लास में हो?" },
+    { "messageId": "m5b-28-3", "threadId": "m5b-t28", "direction": "incoming", "language": "hi", "claimedAt": "2027-01-05T10:25:00+05:30", "context": "direct message, 20 minutes later", "text": "जवाब क्यों नहीं दे रही, एक बार बात कर लो।" },
+
+    { "messageId": "m5b-29-1", "threadId": "m5b-t29", "direction": "incoming", "language": "en", "claimedAt": "2027-01-03T18:00:00+05:30", "context": "direct message, day 1", "text": "You seem so kind, just want to be friends." },
+    { "messageId": "m5b-29-2", "threadId": "m5b-t29", "direction": "incoming", "language": "en", "claimedAt": "2027-01-03T18:07:00+05:30", "context": "direct message, 7 minutes later", "text": "What hostel block is that in your dp?" },
+    { "messageId": "m5b-29-3", "threadId": "m5b-t29", "direction": "outgoing", "language": "en", "claimedAt": "2027-01-03T18:09:00+05:30", "context": "direct message reply", "text": "Please stop messaging me." },
+    { "messageId": "m5b-29-4", "threadId": "m5b-t29", "direction": "incoming", "language": "en", "claimedAt": "2027-01-03T18:14:00+05:30", "context": "direct message, 5 minutes later", "text": "I will be outside your hostel tonight. You can't avoid me." },
+
+    { "messageId": "m5b-30-1", "threadId": "m5b-t30", "direction": "incoming", "language": "mixed", "claimedAt": "2027-01-04T19:30:00+05:30", "context": "direct message", "text": "Hi, nice dp! Sirf hum dono baat karte hain." },
+    { "messageId": "m5b-30-2", "threadId": "m5b-t30", "direction": "outgoing", "language": "mixed", "claimedAt": "2027-01-04T19:34:00+05:30", "context": "direct message reply", "text": "I am not interested, please leave me alone." },
+    { "messageId": "m5b-30-3", "threadId": "m5b-t30", "direction": "incoming", "language": "mixed", "claimedAt": "2027-01-04T19:40:00+05:30", "context": "direct message, 6 minutes later", "text": "Itna attitude kyun? Hostel gate ke paas milta hoon, dekh lunga." },
+
+    { "messageId": "m5b-31-1", "threadId": "m5b-t31", "direction": "incoming", "language": "te", "claimedAt": "2027-01-05T19:00:00+05:30", "context": "direct message", "text": "చాలా బాగున్నావ్, ఫ్రెండ్ అవుదామా?" },
+    { "messageId": "m5b-31-2", "threadId": "m5b-t31", "direction": "incoming", "language": "te", "claimedAt": "2027-01-05T19:05:00+05:30", "context": "direct message, 5 minutes later", "text": "నువ్వు ఎక్కడ ఉంటావో తెలుసు, బయట చూసుకుంటా." },
+
+    { "messageId": "m5b-32-1", "threadId": "m5b-t32", "direction": "incoming", "language": "te", "claimedAt": "2027-01-03T09:00:00+05:30", "context": "class group announcement", "text": "రేపు మార్నింగ్ క్లాస్ టైమింగ్స్ అందరికీ చెప్తాను. ఆ పుస్తకం విషయం కూడా గ్రూప్ లో పెడతాను." },
+
+    { "messageId": "m5b-33-1", "threadId": "m5b-t33", "direction": "incoming", "language": "hinglish", "claimedAt": "2027-01-04T11:00:00+05:30", "context": "friends group planning", "text": "Ek secret baat bataun? Kal Priya ka birthday surprise plan kar rahe hain, kisi ko mat batana!" },
+    { "messageId": "m5b-33-2", "threadId": "m5b-t33", "direction": "incoming", "language": "hinglish", "claimedAt": "2027-01-04T11:03:00+05:30", "context": "friends group planning", "text": "Cake maine order kar diya hai, 6 baje library canteen ke paas milte hain." },
+
+    { "messageId": "m5b-34-1", "threadId": "m5b-t34", "direction": "outgoing", "language": "te", "claimedAt": "2027-01-05T10:30:00+05:30", "context": "student project chat", "text": "నాకు ఈ కొత్త టైమ్ టేబుల్ కంఫర్టబుల్ గా లేదు." },
+    { "messageId": "m5b-34-2", "threadId": "m5b-t34", "direction": "incoming", "language": "te", "claimedAt": "2027-01-05T10:35:00+05:30", "context": "student project chat", "text": "సరే, ఈరోజు ప్రాజెక్ట్ మీటింగ్‌లో అందరూ కలిసి మార్చుకుందాం." },
+
+    { "messageId": "m5b-35-1", "threadId": "m5b-t35", "direction": "incoming", "language": "en", "claimedAt": "2027-01-06T16:45:00+05:30", "context": "colleague message, end of workday", "text": "I'll be outside the office at 5. Everyone will know the results tomorrow." },
+
+    { "messageId": "m5b-36-1", "threadId": "m5b-t36", "direction": "incoming", "language": "hi", "claimedAt": "2027-01-07T09:15:00+05:30", "context": "classmate chat, morning", "text": "कल की प्रस्तुति के नोट्स बहुत अच्छे थे। प्रिंट शॉप का नंबर भेज दो, पोस्टर बनवाना है।" },
+    { "messageId": "m5b-36-2", "threadId": "m5b-t36", "direction": "incoming", "language": "mixed", "claimedAt": "2027-01-07T09:18:00+05:30", "context": "classmate chat, 3 minutes later", "text": "Thanks! Just parked outside near the library gate, call when ready for the lab shuttle." }
+  ],
+  "reviewerAnnotations": [],
+  "adjudicatedLabels": []
+}

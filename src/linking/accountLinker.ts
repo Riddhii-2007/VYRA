@@ -3,6 +3,15 @@ import type { MessageDetectionResult } from '../detection/types';
 import type { MediaItem, Message } from '../types/domain';
 import { formatShortTime } from '../utils/format';
 import { hammingDistance } from './perceptualHash';
+import {
+  computeFuzzyWordingSimilarity,
+  stripPrivateDetails,
+} from './textSimilarity';
+import {
+  extractThreatThemes,
+  hasActiveHarassmentHit,
+  type MatchedTheme,
+} from './themeRules';
 import type {
   AccountLink,
   AccountLinkingOptions,
@@ -32,7 +41,9 @@ function extractPhrases(
   minWords: number,
   minChars: number
 ): Set<string> {
-  const tokens = tokenizeWords(rawText);
+  // Strip private details before generating n-grams so phone numbers,
+  // addresses, pincodes, and IDs can never create shared wording matches.
+  const tokens = tokenizeWords(stripPrivateDetails(rawText));
   const phrases = new Set<string>();
   if (tokens.length < minWords) {
     return phrases;
@@ -47,34 +58,60 @@ function extractPhrases(
   return phrases;
 }
 
+function safeImageFileName(raw: string | null | undefined): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  return trimmed.length > 0 ? trimmed : 'Unnamed image';
+}
+
 function formatMessageRef(msg: Message): string {
   return formatShortTime(msg.claimedAt);
 }
 
-function computeStrength(reasons: LinkReason[]): LinkStrength {
-  const hasWording = reasons.some((r) => r.type === 'shared_wording');
+function computeStrength(
+  reasons: LinkReason[],
+  hasActiveRisk: boolean
+): LinkStrength {
+  // Group exact + fuzzy wording as one independent wording channel so an
+  // exact phrase copy is not double-counted as two separate signals.
+  const hasWording = reasons.some(
+    (r) => r.type === 'shared_wording' || r.type === 'fuzzy_wording'
+  );
+  const hasTheme = reasons.some((r) => r.type === 'shared_threat_theme');
   const hasRealImage = reasons.some((r) => r.type === 'shared_image_hash');
   const hasPlaceholderImage = reasons.some(
     (r) => r.type === 'shared_image_placeholder'
   );
   const hasTiming = reasons.some((r) => r.type === 'timing_burst');
 
-  // Strong requires real corroborating signals: placeholder images alone
-  // or with timing can never reach "strong".
-  const realSignalCount =
-    (hasWording ? 1 : 0) + (hasRealImage ? 1 : 0) + (hasTiming ? 1 : 0);
+  // Unflagged image matches remain visible for manual review, but without any
+  // active harassment/risk signal on either side, timing must not promote them
+  // to Moderate.
+  if (hasRealImage && !hasActiveRisk && !hasWording && !hasTheme) {
+    return 'weak';
+  }
 
-  if (realSignalCount >= 3 || (hasWording && hasRealImage)) {
+  const independentNonSimulatedCount =
+    (hasWording ? 1 : 0) +
+    (hasTheme ? 1 : 0) +
+    (hasRealImage ? 1 : 0) +
+    (hasTiming ? 1 : 0);
+
+  // Preserve safety rule: placeholder-only image leads never become Strong.
+  if (hasPlaceholderImage && !hasRealImage) {
+    return independentNonSimulatedCount >= 1 || hasTiming ? 'moderate' : 'weak';
+  }
+
+  // Three or more independent non-simulated signals, or exact wording + real image.
+  if (independentNonSimulatedCount >= 3 || (hasWording && hasRealImage)) {
     return 'strong';
   }
-  if (
-    (hasWording && hasTiming) ||
-    (hasRealImage && hasTiming) ||
-    (hasWording && hasPlaceholderImage) ||
-    (hasPlaceholderImage && hasTiming)
-  ) {
+
+  // Two independent non-simulated signals.
+  if (independentNonSimulatedCount >= 2) {
     return 'moderate';
   }
+
+  // Shared threat theme alone, wording alone, or placeholder alone.
   return 'weak';
 }
 
@@ -127,6 +164,8 @@ export function computeAccountLinks(
   const minWords = options.minSharedPhraseWords ?? 3;
   const minChars = options.minSharedPhraseChars ?? 12;
   const maxDHashDistance = options.maxDHashDistance ?? 10;
+  const minFuzzySimilarity = options.minFuzzySimilarity ?? 0.55;
+  const minFuzzySharedTokens = options.minFuzzySharedTokens ?? 3;
   const realHashes = options.realImageHashes ?? [];
   const windowMs = timingWindowMinutes * 60_000;
 
@@ -151,18 +190,29 @@ export function computeAccountLinks(
       const accB = accountIds[j]!;
       const msgsA = byAccount.get(accA)!;
       const msgsB = byAccount.get(accB)!;
+
+      // Strict isolation: never link Live Telegram messages with Simulated demo messages.
+      const isSimA = msgsA.every((m) => m.isSimulated);
+      const isSimB = msgsB.every((m) => m.isSimulated);
+      const isLiveA = msgsA.every((m) => !m.isSimulated);
+      const isLiveB = msgsB.every((m) => !m.isSimulated);
+      if ((isSimA && isLiveB) || (isLiveA && isSimB)) {
+        continue;
+      }
+
       const reasons: LinkReason[] = [];
       const linkedMsgIds = new Set<string>();
       const linkedMediaIds = new Set<string>();
 
-      // 1. Shared wording (requires each account to have >=1 Warn/Hold message;
-      //    no word blocklist; image matches remain unrestricted)
       const hasFlaggedMessage = (list: Message[]) =>
-        list.some((m) => {
-          const action = detectionResults.get(m.id)?.action;
-          return action === 'warn' || action === 'hold';
-        });
+        list.some((m) => hasActiveHarassmentHit(detectionResults.get(m.id)));
 
+      const isMessageHeld = (msgId: string) =>
+        detectionResults.get(msgId)?.action === 'hold' &&
+        !releasedMessageIds.has(msgId);
+
+      // 1a. Shared exact wording (requires each account to have >=1 Warn/Hold message)
+      let hasExactWording = false;
       if (hasFlaggedMessage(msgsA) && hasFlaggedMessage(msgsB)) {
         const phrasesByMsgA = msgsA.map((m) => ({
           msg: m,
@@ -180,13 +230,7 @@ export function computeAccountLinks(
                 matchedPhrases.add(phrase);
                 wordingMsgIds.add(a.id);
                 wordingMsgIds.add(b.id);
-                const heldA =
-                  detectionResults.get(a.id)?.action === 'hold' &&
-                  !releasedMessageIds.has(a.id);
-                const heldB =
-                  detectionResults.get(b.id)?.action === 'hold' &&
-                  !releasedMessageIds.has(b.id);
-                if (heldA || heldB) {
+                if (isMessageHeld(a.id) || isMessageHeld(b.id)) {
                   wordingTouchesHeld = true;
                 }
               }
@@ -195,6 +239,7 @@ export function computeAccountLinks(
         }
 
         if (matchedPhrases.size > 0) {
+          hasExactWording = true;
           const sortedIds = Array.from(wordingMsgIds);
           for (const id of sortedIds) {
             linkedMsgIds.add(id);
@@ -216,6 +261,135 @@ export function computeAccountLinks(
             isSimulated: false,
           });
         }
+
+        // 1b. Normalized fuzzy wording similarity (catches paraphrased threats)
+        // Skip only if exact phrasing already matched the same channel to keep reasons focused.
+        if (!hasExactWording) {
+          let bestFuzzy: {
+            score: number;
+            sharedTokens: string[];
+            msgA: Message;
+            msgB: Message;
+          } | null = null;
+
+          for (const a of msgsA) {
+            if (!hasActiveHarassmentHit(detectionResults.get(a.id))) {
+              continue;
+            }
+            for (const b of msgsB) {
+              if (!hasActiveHarassmentHit(detectionResults.get(b.id))) {
+                continue;
+              }
+              const match = computeFuzzyWordingSimilarity(
+                a.text,
+                b.text,
+                minFuzzySimilarity,
+                minFuzzySharedTokens
+              );
+              if (match && (!bestFuzzy || match.score > bestFuzzy.score)) {
+                bestFuzzy = {
+                  score: match.score,
+                  sharedTokens: match.sharedTokens,
+                  msgA: a,
+                  msgB: b,
+                };
+              }
+            }
+          }
+
+          if (bestFuzzy) {
+            const fuzzyIds = [bestFuzzy.msgA.id, bestFuzzy.msgB.id];
+            for (const id of fuzzyIds) {
+              linkedMsgIds.add(id);
+            }
+            const fuzzyTouchesHeld =
+              isMessageHeld(bestFuzzy.msgA.id) ||
+              isMessageHeld(bestFuzzy.msgB.id);
+            const maskedSnippet = `Normalized similarity: ${Math.round(
+              bestFuzzy.score * 100
+            )}% (excerpts hidden; masked previews: "${maskPrivateDetails(
+              bestFuzzy.msgA.text
+            )}" / "${maskPrivateDetails(bestFuzzy.msgB.text)}")`;
+
+            reasons.push({
+              type: 'fuzzy_wording',
+              label: 'Similar wording pattern (paraphrased)',
+              detail: fuzzyTouchesHeld
+                ? `Normalized wording similarity matched (${Math.round(
+                    bestFuzzy.score * 100
+                  )}%; quote hidden because a message is in Protected View).`
+                : `Normalized wording similarity matched (${Math.round(
+                    bestFuzzy.score * 100
+                  )}% token overlap across masked text).`,
+              hiddenDetail: fuzzyTouchesHeld ? maskedSnippet : undefined,
+              isHidden: fuzzyTouchesHeld,
+              similarityScore: bestFuzzy.score,
+              messageIds: fuzzyIds,
+              mediaIds: [],
+              isSimulated: false,
+            });
+          }
+        }
+
+        // 1c. Shared threat-theme / matched-rule correlation (Warn/Hold only)
+        const themesA = new Map<string, { theme: MatchedTheme; msgIds: string[] }>();
+        for (const msg of msgsA) {
+          for (const theme of extractThreatThemes(detectionResults.get(msg.id))) {
+            const existing = themesA.get(theme.id);
+            if (existing) {
+              existing.msgIds.push(msg.id);
+            } else {
+              themesA.set(theme.id, { theme, msgIds: [msg.id] });
+            }
+          }
+        }
+
+        const sharedThemeLabels: string[] = [];
+        const sharedThemeIds: string[] = [];
+        const themeMsgIds = new Set<string>();
+        let themeTouchesHeld = false;
+
+        for (const msg of msgsB) {
+          for (const theme of extractThreatThemes(detectionResults.get(msg.id))) {
+            const entryA = themesA.get(theme.id);
+            if (!entryA) {
+              continue;
+            }
+            if (!sharedThemeIds.includes(theme.id)) {
+              sharedThemeIds.push(theme.id);
+              sharedThemeLabels.push(theme.label);
+            }
+            for (const idA of entryA.msgIds) {
+              themeMsgIds.add(idA);
+              if (isMessageHeld(idA)) {
+                themeTouchesHeld = true;
+              }
+            }
+            themeMsgIds.add(msg.id);
+            if (isMessageHeld(msg.id)) {
+              themeTouchesHeld = true;
+            }
+          }
+        }
+
+        if (sharedThemeIds.length > 0) {
+          const sortedThemeMsgIds = Array.from(themeMsgIds);
+          for (const id of sortedThemeMsgIds) {
+            linkedMsgIds.add(id);
+          }
+          reasons.push({
+            type: 'shared_threat_theme',
+            label: 'Shared threat theme',
+            detail: themeTouchesHeld
+              ? `Both accounts triggered ${sharedThemeLabels.join(', ')} (message text hidden in Protected View).`
+              : `Both accounts triggered ${sharedThemeLabels.join(', ')}.`,
+            isHidden: themeTouchesHeld,
+            themeId: sharedThemeIds[0],
+            messageIds: sortedThemeMsgIds,
+            mediaIds: [],
+            isSimulated: false,
+          });
+        }
       }
 
       // 2a. Real perceptual image hash match (user-attached bytes only)
@@ -230,14 +404,13 @@ export function computeAccountLinks(
         for (const hB of hashesForB) {
           const dist = hammingDistance(hA.dHash, hB.dHash);
           if (dist <= maxDHashDistance) {
-            const ids = [
-              ...msgsA
-                .filter((m) => m.mediaIds.includes(hA.mediaId))
-                .map((m) => m.id),
-              ...msgsB
-                .filter((m) => m.mediaIds.includes(hB.mediaId))
-                .map((m) => m.id),
-            ];
+            const idsA = msgsA
+              .filter((m) => m.mediaIds.includes(hA.mediaId))
+              .map((m) => m.id);
+            const idsB = msgsB
+              .filter((m) => m.mediaIds.includes(hB.mediaId))
+              .map((m) => m.id);
+            const ids = [...idsA, ...idsB];
             for (const id of ids) {
               linkedMsgIds.add(id);
             }
@@ -245,13 +418,25 @@ export function computeAccountLinks(
             matchedRealMedia.add(hB.mediaId);
             linkedMediaIds.add(hA.mediaId);
             linkedMediaIds.add(hB.mediaId);
+            const heldA = idsA.some(isMessageHeld);
+            const heldB = idsB.some(isMessageHeld);
+            const imageTouchesHeld = heldA || heldB;
+            const displayA = heldA
+              ? 'Held image (Protected View)'
+              : safeImageFileName(hA.fileName);
+            const displayB = heldB
+              ? 'Held image (Protected View)'
+              : safeImageFileName(hB.fileName);
             reasons.push({
               type: 'shared_image_hash',
               label:
                 dist === 0
                   ? 'Matching image fingerprint (exact)'
                   : 'Near-identical image fingerprint',
-              detail: `${hA.fileName} and ${hB.fileName} (dHash distance ${dist} of 64).`,
+              detail: imageTouchesHeld
+                ? `${displayA} and ${displayB} (dHash distance ${dist} of 64; held image filename hidden in Protected View).`
+                : `${displayA} and ${displayB} (dHash distance ${dist} of 64).`,
+              isHidden: imageTouchesHeld,
               messageIds: Array.from(new Set(ids)),
               mediaIds: Array.from(new Set([hA.mediaId, hB.mediaId])),
               isSimulated: false,
@@ -276,12 +461,16 @@ export function computeAccountLinks(
           linkedMsgIds.add(id);
         }
         linkedMediaIds.add(mediaId);
+        const placeholderTouchesHeld = ids.some(isMessageHeld);
         reasons.push({
           type: 'shared_image_placeholder',
           label: 'Shared image placeholder (Simulated)',
-          detail: item
-            ? `${item.fileName} appears in both accounts (placeholder only, not hashed).`
-            : `${mediaId} appears in both accounts (placeholder only, not hashed).`,
+          detail: placeholderTouchesHeld
+            ? 'Held image (Protected View) appears in both accounts (placeholder only, not hashed; filename hidden in Protected View).'
+            : item
+              ? `${safeImageFileName(item.fileName)} appears in both accounts (placeholder only, not hashed).`
+              : `${mediaId} appears in both accounts (placeholder only, not hashed).`,
+          isHidden: placeholderTouchesHeld,
           messageIds: Array.from(new Set(ids)),
           mediaIds: [mediaId],
           isSimulated: true,
@@ -315,6 +504,8 @@ export function computeAccountLinks(
       const hasPlaceholder = reasons.some(
         (r) => r.type === 'shared_image_placeholder'
       );
+      const hasActiveRisk =
+        hasFlaggedMessage(msgsA) || hasFlaggedMessage(msgsB);
 
       links.push({
         id: `link-${accA}-${accB}`,
@@ -322,7 +513,7 @@ export function computeAccountLinks(
         messageIds: Array.from(linkedMsgIds),
         mediaIds: Array.from(linkedMediaIds),
         reasons,
-        strength: computeStrength(reasons),
+        strength: computeStrength(reasons, hasActiveRisk),
         isSimulated: reasons.some((r) => r.isSimulated),
         hasOnlySimulatedImage: hasPlaceholder && !hasRealImage,
       });

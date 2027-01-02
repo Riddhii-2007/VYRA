@@ -1,4 +1,5 @@
 import type { Message } from '../types/domain';
+import { compareMessagesChronologically } from './progression';
 import { analyzeMessagesWithRules } from './rules';
 import type { DetectionCategory, TriageAction } from './types';
 
@@ -66,9 +67,7 @@ export function formatComparisonLabel(
 export function compareEarlyWarning(
   threadMessages: Message[]
 ): EarlyWarningComparison {
-  const sorted = [...threadMessages].sort(
-    (a, b) => new Date(a.claimedAt).getTime() - new Date(b.claimedAt).getTime()
-  );
+  const sorted = [...threadMessages].sort(compareMessagesChronologically);
 
   const buildUpResults = analyzeMessagesWithRules(sorted);
   const buildUpById = new Map(buildUpResults.map((r) => [r.messageId, r]));

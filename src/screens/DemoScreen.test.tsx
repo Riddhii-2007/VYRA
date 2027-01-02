@@ -22,7 +22,11 @@ describe('Stage 11 5-step demo walkthrough and no-sign-in access', () => {
     render(<App requireAuthOverride />);
 
     expect(
-      screen.getByRole('heading', { level: 1, name: 'Demo walkthrough' })
+      await screen.findByRole(
+        'heading',
+        { level: 1, name: 'Demo walkthrough' },
+        { timeout: 5000 }
+      )
     ).toBeInTheDocument();
     expect(
       screen.queryByRole('heading', { name: /sign in/i })
@@ -38,26 +42,48 @@ describe('Stage 11 5-step demo walkthrough and no-sign-in access', () => {
 
     await user.click(within(nav).getByRole('button', { name: /Case/i }));
     expect(
-      screen.getByRole('heading', { level: 1 })
+      await screen.findByRole('heading', { level: 1 }, { timeout: 5000 })
     ).toBeInTheDocument();
 
     await user.click(within(nav).getByRole('button', { name: /Evidence/i }));
     expect(
-      screen.getByRole('heading', { level: 1, name: 'Evidence log' })
+      await screen.findByRole(
+        'heading',
+        { level: 1, name: 'Evidence log' },
+        { timeout: 5000 }
+      )
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Open verifier' }));
     expect(
-      screen.getByRole('heading', { level: 1, name: 'Verify evidence pack' })
+      await screen.findByRole(
+        'heading',
+        { level: 1, name: 'Verify evidence pack' },
+        { timeout: 5000 }
+      )
     ).toBeInTheDocument();
 
     await user.click(within(nav).getByRole('button', { name: /Evidence/i }));
     await user.click(
-      screen.getByRole('button', { name: 'Open demo walkthrough' })
+      await screen.findByRole(
+        'button',
+        { name: 'Open demo walkthrough' },
+        { timeout: 5000 }
+      )
     );
-    await user.click(screen.getByRole('button', { name: 'Open attack graph' }));
+    await user.click(
+      await screen.findByRole(
+        'button',
+        { name: 'Open attack graph' },
+        { timeout: 5000 }
+      )
+    );
     expect(
-      screen.getByRole('heading', { level: 1, name: 'Attack graph' })
+      await screen.findByRole(
+        'heading',
+        { level: 1, name: 'Attack graph' },
+        { timeout: 5000 }
+      )
     ).toBeInTheDocument();
   });
 
@@ -159,16 +185,30 @@ describe('Stage 11 5-step demo walkthrough and no-sign-in access', () => {
     // Type an unsaved private note in Case
     const nav = screen.getByRole('navigation', { name: 'Primary' });
     await user.click(within(nav).getByRole('button', { name: /Case/i }));
-    const noteBox = screen.getByLabelText('Your private note');
+    const noteBox = await screen.findByLabelText(
+      'Your private note',
+      {},
+      { timeout: 5000 }
+    );
     await user.clear(noteBox);
     await user.type(noteBox, 'Unsaved private demo note');
 
     // Open Evidence -> Demo walkthrough -> Reset demo data
     await user.click(within(nav).getByRole('button', { name: /Evidence/i }));
     await user.click(
-      screen.getByRole('button', { name: 'Open demo walkthrough' })
+      await screen.findByRole(
+        'button',
+        { name: 'Open demo walkthrough' },
+        { timeout: 5000 }
+      )
     );
-    await user.click(screen.getByRole('button', { name: 'Reset demo data' }));
+    await user.click(
+      await screen.findByRole(
+        'button',
+        { name: 'Reset demo data' },
+        { timeout: 5000 }
+      )
+    );
 
     const confirmGroup = screen.getByRole('group', {
       name: 'Confirm demo data reset',

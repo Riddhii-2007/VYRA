@@ -32,7 +32,7 @@ describe('IndexedDB vault integration tests (fake-indexeddb)', () => {
     await user.click(within(nav).getByRole('button', { name: /Evidence/i }));
 
     await user.type(
-      screen.getByLabelText('Vault passphrase'),
+      await screen.findByLabelText('Vault passphrase', {}, { timeout: 5000 }),
       TEST_PASSPHRASE
     );
     await user.click(screen.getByRole('button', { name: 'Set passphrase' }));
@@ -44,9 +44,11 @@ describe('IndexedDB vault integration tests (fake-indexeddb)', () => {
 
     // Go to Case and trigger two quick consecutive removals of different messages before waiting
     await user.click(within(nav).getByRole('button', { name: /Case/i }));
-    const reader = screen.getByRole('article', {
-      name: 'Selected saved message',
-    });
+    const reader = await screen.findByRole(
+      'article',
+      { name: 'Selected saved message' },
+      { timeout: 5000 }
+    );
     await user.click(
       within(reader).getByRole('button', { name: 'Remove from case' })
     );
@@ -98,7 +100,7 @@ describe('IndexedDB vault integration tests (fake-indexeddb)', () => {
     await user.click(within(nav).getByRole('button', { name: /Evidence/i }));
 
     await user.type(
-      screen.getByLabelText('Vault passphrase'),
+      await screen.findByLabelText('Vault passphrase', {}, { timeout: 5000 }),
       TEST_PASSPHRASE
     );
     await user.click(screen.getByRole('button', { name: 'Set passphrase' }));
@@ -151,7 +153,11 @@ describe('IndexedDB vault integration tests (fake-indexeddb)', () => {
     // Case mutation is blocked
     await user.click(within(nav2).getByRole('button', { name: /Case/i }));
     expect(within(nav2).getByRole('button', { name: /Case/i })).toHaveTextContent('10');
-    const reader = screen.getByRole('article', { name: 'Selected saved message' });
+    const reader = await screen.findByRole(
+      'article',
+      { name: 'Selected saved message' },
+      { timeout: 5000 }
+    );
     await user.click(
       within(reader).getByRole('button', { name: 'Remove from case' })
     );

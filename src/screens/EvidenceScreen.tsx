@@ -1,10 +1,37 @@
-import { useMemo, useState, type ChangeEvent } from 'react';
+import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
 import type {
   Account,
   EvidenceRecord,
   MediaItem,
   Message,
+  ProvenanceLevel,
 } from '../types/domain';
+
+function formatProvenanceLevel(level: ProvenanceLevel): string {
+  if (level === 'IMPORTED_EXPORT') {
+    return 'Imported from relay or export';
+  }
+  if (level === 'USER_SUBMITTED') {
+    return 'Entered by you';
+  }
+  return 'Simulated capture';
+}
+
+function formatProvenanceLabel(record: EvidenceRecord): string {
+  const level: ProvenanceLevel =
+    record.provenanceLevel ??
+    (record.isSimulated ? 'SIMULATED_CAPTURE' : 'USER_SUBMITTED');
+  return formatProvenanceLevel(level);
+}
+import {
+  FORENSIC_SIGNAL_LABELS,
+  MANIPULATION_VERDICT_LABELS,
+  type StoredManipulationCheck,
+} from '../media/imageForensics';
+import {
+  IMAGE_REUSE_NON_PROOF_NOTE,
+  type ImageReuseMatch,
+} from '../linking/imageReuse';
 import {
   REMOVAL_WARNING_TEXT,
   type ChainVerificationResult,
@@ -14,12 +41,23 @@ import { formatFullTime } from '../utils/format';
 import { VyraLoader } from '../components/VyraLoader';
 import { MaskedMessageText } from '../components/MaskedMessageText';
 import { ProtectedMessageGate } from '../components/ProtectedMessageGate';
+import { EvidenceChainView } from '../components/EvidenceChainView';
 import {
   CATEGORY_LABELS,
   formatInferenceMs,
   type MessageDetectionResult,
 } from '../detection/types';
 import type { ScreenLoadState } from './InboxScreen';
+
+export interface StoredMediaPreviewState {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  dataUrl?: string;
+  width?: number;
+  height?: number;
+  mimeType?: string;
+  integrityFailed?: boolean;
+  error?: string;
+}
 
 export interface EvidenceVaultProps {
   initialized: boolean;
@@ -34,6 +72,16 @@ export interface EvidenceVaultProps {
   receiptStatus: 'timestamped' | 'not_timestamped' | null;
   receiptServerTime: string | null;
   receiptError: string | null;
+  availableEncryptedMediaIds?: Set<string>;
+  storedMediaPreviews?: Record<string, StoredMediaPreviewState>;
+  perceptualHashes?: Record<
+    string,
+    { hash: string | null; error: string | null }
+  >;
+  imageReuseMatches?: Record<string, ImageReuseMatch[]>;
+  manipulationChecks?: Record<string, StoredManipulationCheck | null>;
+  onOpenStoredMedia?: (mediaId: string, expectedSha256: string | null) => Promise<void>;
+  onCoverStoredMedia?: (mediaId: string) => void;
   onSetupVault: (passphrase: string) => Promise<void>;
   onUnlockVault: (passphrase: string) => Promise<void>;
   onLockVault: () => void;
@@ -60,6 +108,7 @@ interface EvidenceScreenProps {
   onToggleReleaseMessage?: (messageId: string) => void;
   maskResetEpoch?: number;
   onDetailRevealChange?: (hasRevealed: boolean) => void;
+  activeIncidentId?: string;
 }
 
 function shortHash(hash: string | null): string {
@@ -67,6 +116,11 @@ function shortHash(hash: string | null): string {
     return 'Not hashed yet';
   }
   return `${hash.slice(0, 10)}...${hash.slice(-6)}`;
+}
+
+function safeMediaFileName(raw: string | null | undefined): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  return trimmed.length > 0 ? trimmed : 'Unnamed image';
 }
 
 export function EvidenceScreen({
@@ -83,10 +137,15 @@ export function EvidenceScreen({
   onToggleReleaseMessage,
   maskResetEpoch = 0,
   onDetailRevealChange,
+  activeIncidentId,
 }: EvidenceScreenProps) {
   const [typeFilter, setTypeFilter] = useState<'all' | 'message' | 'media'>('all');
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
   const [vaultPassphrase, setVaultPassphrase] = useState('');
+
+  useEffect(() => {
+    setSelectedRecordId(null);
+  }, [activeIncidentId]);
   const [exportPassphrase, setExportPassphrase] = useState('');
   const [showExportBox, setShowExportBox] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -111,10 +170,20 @@ export function EvidenceScreen({
       return map;
     }
     for (const entry of vault.sealedEntries) {
+      if (activeIncidentId) {
+        const entryIncidentId =
+          typeof entry.payload.incidentId === 'string'
+            ? entry.payload.incidentId
+            : undefined;
+        // Scope sealed entry matches to the active case when tagged.
+        if (entryIncidentId && entryIncidentId !== activeIncidentId) {
+          continue;
+        }
+      }
       map.set(entry.targetId, entry);
     }
     return map;
-  }, [vault]);
+  }, [vault, activeIncidentId]);
 
   const filteredRecords = useMemo(() => {
     if (typeFilter === 'all') {
@@ -132,6 +201,24 @@ export function EvidenceScreen({
     ? sealedByTarget.get(selectedRecord.sourceId) ?? null
     : null;
 
+  const { heldMessageIds, heldMediaIds } = useMemo(() => {
+    const msgSet = new Set<string>();
+    const medSet = new Set<string>();
+    for (const msg of messages) {
+      const msgHeld =
+        detectionResults?.get(msg.id)?.action === 'hold' &&
+        !(releasedMessageIds?.has(msg.id) ?? false);
+      if (msgHeld) {
+        msgSet.add(msg.id);
+        // Fail closed: mask display filenames if any referencing message stays held.
+        for (const mediaId of msg.mediaIds) {
+          medSet.add(mediaId);
+        }
+      }
+    }
+    return { heldMessageIds: msgSet, heldMediaIds: medSet };
+  }, [messages, detectionResults, releasedMessageIds]);
+
   function isHeldRecord(record: EvidenceRecord): boolean {
     if (record.sourceType !== 'message') {
       return false;
@@ -140,6 +227,10 @@ export function EvidenceScreen({
       detectionResults?.get(record.sourceId)?.action === 'hold' &&
       !releasedMessageIds?.has(record.sourceId)
     );
+  }
+
+  function isHeldMediaRecord(record: EvidenceRecord): boolean {
+    return record.sourceType === 'media' && heldMediaIds.has(record.sourceId);
   }
 
   function describeSource(record: EvidenceRecord): string {
@@ -152,8 +243,11 @@ export function EvidenceScreen({
       const label = acc ? `${acc.displayName} (${acc.handle})` : msg.accountId;
       return isHeldRecord(record) ? `${label} · Held in Protected View` : label;
     }
+    if (heldMediaIds.has(record.sourceId)) {
+      return 'Held image (Protected View)';
+    }
     const item = mediaById.get(record.sourceId);
-    return item ? item.fileName : record.sourceId;
+    return item ? safeMediaFileName(item.fileName) : record.sourceId;
   }
 
   async function handleVaultSubmit() {
@@ -211,8 +305,9 @@ export function EvidenceScreen({
           <h1 id="evidence-heading">Evidence log</h1>
           <p className="screen-subtitle">
             Claimed message times stay separate from when VYRA imported each
-            record. Keep your vault encrypted locally and export signed packs to
-            verify later.
+            record. Provenance records how an item entered VYRA
+            (SIMULATED_CAPTURE, IMPORTED_EXPORT, USER_SUBMITTED) and is not
+            proof of authenticity.
           </p>
         </div>
         <span className="sim-note">Simulated environment</span>
@@ -563,6 +658,26 @@ export function EvidenceScreen({
         </div>
       )}
 
+      {vault && vault.unlocked && (
+        <EvidenceChainView
+          sealedEntries={vault.sealedEntries}
+          verification={vault.verification}
+          receiptStatus={vault.receiptStatus}
+          receiptServerTime={vault.receiptServerTime}
+          signerFingerprint={vault.signerFingerprint}
+          heldMessageIds={heldMessageIds}
+          heldMediaIds={heldMediaIds}
+          onSelectEntry={(block) => {
+            const match = filteredRecords.find(
+              (rec) => rec.sourceId === block.targetId
+            );
+            if (match) {
+              setSelectedRecordId(match.id);
+            }
+          }}
+        />
+      )}
+
       {loadState === 'loading' && (
         <VyraLoader
           variant="inline"
@@ -681,7 +796,15 @@ export function EvidenceScreen({
                           <td>
                             {record.sourceType === 'message' ? 'Message' : 'Media'}
                           </td>
-                          <td>{describeSource(record)}</td>
+                          <td>
+                            <div>{describeSource(record)}</div>
+                            <div
+                              className="thread-subline"
+                              style={{ fontSize: '12px' }}
+                            >
+                              {formatProvenanceLabel(record)}
+                            </div>
+                          </td>
                           <td className="tabular-nums">
                             {formatFullTime(record.claimedAt)}
                           </td>
@@ -730,6 +853,9 @@ export function EvidenceScreen({
                           {describeSource(record)}
                         </div>
                         <div className="evidence-mobile-time">
+                          Provenance: {formatProvenanceLabel(record)}
+                        </div>
+                        <div className="evidence-mobile-time">
                           Claimed: {formatFullTime(record.claimedAt)}
                         </div>
                         <div className="evidence-mobile-time">
@@ -763,6 +889,10 @@ export function EvidenceScreen({
                 <div>
                   <dt>Source</dt>
                   <dd>{describeSource(selectedRecord)}</dd>
+                </div>
+                <div>
+                  <dt>Provenance</dt>
+                  <dd>{formatProvenanceLabel(selectedRecord)}</dd>
                 </div>
                 {selectedRecord.sourceType === 'message' && (() => {
                   const msg = messageById.get(selectedRecord.sourceId);
@@ -869,10 +999,235 @@ export function EvidenceScreen({
                         : Object.entries(
                             selectedSealed?.mediaHashes ?? selectedRecord.mediaHashes
                           )
-                            .map(([id, hash]) => `${id}: ${hash ?? 'unhashed placeholder'}`)
+                            .map(([id, hash]) => {
+                              const displayKey =
+                                isHeldMediaRecord(selectedRecord) ||
+                                isHeldRecord(selectedRecord)
+                                  ? 'Held image (Protected View)'
+                                  : id;
+                              return `${displayKey}: ${hash ?? 'unhashed placeholder'}`;
+                            })
                             .join(', ')}
                   </dd>
                 </div>
+                {selectedRecord.sourceType === 'media' && (() => {
+                  const mediaId = selectedRecord.sourceId;
+                  const pHashInfo = vault?.perceptualHashes?.[mediaId];
+                  const reuseList = vault?.imageReuseMatches?.[mediaId] ?? [];
+                  if (!pHashInfo && reuseList.length === 0) {
+                    return null;
+                  }
+                  return (
+                    <div>
+                      <dt>Perceptual fingerprint &amp; possible reuse</dt>
+                      <dd style={{ color: 'var(--color-muted)' }}>
+                        {pHashInfo?.hash ? (
+                          <p className="tabular-nums" style={{ margin: 0 }}>
+                            dHash: {pHashInfo.hash}
+                          </p>
+                        ) : pHashInfo?.error ? (
+                          <p className="media-placeholder-meta" style={{ margin: 0 }}>
+                            {pHashInfo.error}
+                          </p>
+                        ) : (
+                          <p className="media-placeholder-meta" style={{ margin: 0 }}>
+                            No perceptual fingerprint yet
+                          </p>
+                        )}
+                        {reuseList.length > 0 && (
+                          <div
+                            className="media-placeholder mt-2"
+                            role="region"
+                            aria-label="Possible image reuse matches"
+                          >
+                            <p className="media-placeholder-title">
+                              Possible image reuse ({reuseList.length}{' '}
+                              {reuseList.length === 1 ? 'match' : 'matches'})
+                            </p>
+                            <ul className="case-plain-list mt-1">
+                              {reuseList.map((match) => (
+                                <li
+                                  key={`${mediaId}-${match.otherMediaId}`}
+                                  className="media-placeholder-meta"
+                                >
+                                  <strong>
+                                    {match.matchKind === 'exact_bytes'
+                                      ? 'Exact duplicate'
+                                      : match.matchKind === 'identical_perceptual'
+                                        ? 'Likely image reuse'
+                                        : 'Similar image'}
+                                  </strong>{' '}
+                                  ({match.matchLabel}) — {match.detail}
+                                  {match.otherIncidentTitle && (
+                                    <span>
+                                      {' '}
+                                      Case:{' '}
+                                      {match.sameCase
+                                        ? 'same case'
+                                        : match.otherIncidentTitle}
+                                      .
+                                    </span>
+                                  )}{' '}
+                                  Source:{' '}
+                                  {formatProvenanceLevel(match.otherProvenanceLevel)}.
+                                </li>
+                              ))}
+                            </ul>
+                            <p className="media-placeholder-meta mt-1">
+                              {IMAGE_REUSE_NON_PROOF_NOTE}
+                            </p>
+                          </div>
+                        )}
+                      </dd>
+                    </div>
+                  );
+                })()}
+                {selectedRecord.sourceType === 'media' && (() => {
+                  const mediaId = selectedRecord.sourceId;
+                  const check = vault?.manipulationChecks?.[mediaId];
+                  if (!check) {
+                    return null;
+                  }
+                  return (
+                    <div>
+                      <dt>Manipulation analysis (on-device heuristics)</dt>
+                      <dd style={{ color: 'var(--color-muted)' }}>
+                        <div
+                          className="media-placeholder"
+                          role="region"
+                          aria-label="Manipulation analysis findings"
+                        >
+                          <p className="media-placeholder-title">
+                            {MANIPULATION_VERDICT_LABELS[check.verdict]}
+                          </p>
+                          <p className="media-placeholder-meta mt-1">
+                            {check.summary}
+                          </p>
+                          {check.signals.length > 0 && (
+                            <ul className="case-plain-list mt-1">
+                              {check.signals.map((sig) => (
+                                <li
+                                  key={`${mediaId}-${sig}`}
+                                  className="media-placeholder-meta"
+                                >
+                                  {FORENSIC_SIGNAL_LABELS[sig]}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                          <p className="media-placeholder-meta mt-1">
+                            Method:{' '}
+                            {check.method === 'metadata_and_pixel_heuristics'
+                              ? 'Container metadata + block pixel consistency'
+                              : check.method === 'metadata_only_heuristics'
+                                ? 'Container metadata only (pixel check unavailable)'
+                                : 'Not run'}
+                            {check.pixelStats
+                              ? ` · Blocks: ${check.pixelStats.blockCount} · Energy ratio: ${check.pixelStats.varianceRatio}`
+                              : ''}
+                          </p>
+                          <p className="media-placeholder-meta mt-1">
+                            {check.limitations}
+                          </p>
+                        </div>
+                      </dd>
+                    </div>
+                  );
+                })()}
+                {selectedRecord.sourceType === 'media' && (() => {
+                  const mediaId = selectedRecord.sourceId;
+                  const hashes = selectedSealed?.mediaHashes ?? selectedRecord.mediaHashes;
+                  const expectedSha256 =
+                    Object.values(hashes).find((v): v is string => typeof v === 'string' && v.length > 0) ?? null;
+                  const hasEncrypted =
+                    Boolean(vault?.unlocked) &&
+                    Boolean(vault?.availableEncryptedMediaIds?.has(mediaId));
+                  const preview = vault?.storedMediaPreviews?.[mediaId];
+                  const integrityFailed =
+                    preview?.status === 'error' && Boolean(preview.integrityFailed);
+                  const isReady = preview?.status === 'ready' && Boolean(preview.dataUrl);
+
+                  return (
+                    <div>
+                      <dt>Stored image copy</dt>
+                      <dd style={{ color: 'var(--color-muted)' }}>
+                        {!vault?.unlocked ? (
+                          <span>Unlock the vault to check or decrypt stored image bytes.</span>
+                        ) : integrityFailed ? (
+                          <div className="media-placeholder mt-1" role="alert">
+                            <p className="media-placeholder-title">
+                              Image integrity verification failed
+                            </p>
+                            <p className="media-placeholder-meta">
+                              {preview?.error ??
+                                'Stored image bytes could not be decrypted or did not match the SHA-256 fingerprint.'}
+                            </p>
+                          </div>
+                        ) : !hasEncrypted ? (
+                          <span>Fingerprint only / original image unavailable</span>
+                        ) : (
+                          <div className="mt-1">
+                            <p className="media-placeholder-meta mb-2">
+                              Encrypted image available locally
+                            </p>
+                            {preview?.status === 'error' && preview.error && (
+                              <p
+                                className="media-placeholder-meta mb-2"
+                                role="alert"
+                                style={{ color: 'var(--color-danger)' }}
+                              >
+                                {preview.error}
+                              </p>
+                            )}
+                            {!isReady ? (
+                              <button
+                                type="button"
+                                className="btn btn-quiet btn-sm"
+                                disabled={preview?.status === 'loading' || !vault?.onOpenStoredMedia}
+                                onClick={() =>
+                                  void vault?.onOpenStoredMedia?.(mediaId, expectedSha256)
+                                }
+                              >
+                                {preview?.status === 'loading'
+                                  ? 'Decrypting & verifying...'
+                                  : 'Decrypt & view image'}
+                              </button>
+                            ) : (
+                              <div>
+                                <img
+                                  src={preview?.dataUrl}
+                                  alt={
+                                    isHeldMediaRecord(selectedRecord)
+                                      ? 'Verified decrypted preview of held image (Protected View)'
+                                      : `Verified decrypted preview of ${mediaId}`
+                                  }
+                                  style={{
+                                    maxWidth: '100%',
+                                    maxHeight: '320px',
+                                    borderRadius: '8px',
+                                    border: '1px solid var(--line)',
+                                    display: 'block',
+                                    background: 'var(--surface)',
+                                  }}
+                                />
+                                <p className="media-placeholder-meta mt-2">
+                                  Decrypted locally, SHA-256 fingerprint verified, and re-encoded for preview.
+                                </p>
+                                <button
+                                  type="button"
+                                  className="btn btn-quiet btn-sm mt-2"
+                                  onClick={() => vault?.onCoverStoredMedia?.(mediaId)}
+                                >
+                                  Cover image
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </dd>
+                    </div>
+                  );
+                })()}
                 <div>
                   <dt>Verification and timestamp receipt</dt>
                   <dd style={{ color: 'var(--color-muted)' }}>

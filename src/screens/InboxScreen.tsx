@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import '../styles/inbox3d.css';
-import { AttachmentCard } from '../components/AttachmentCard';
+import {
+  AttachmentCard,
+  type LiveImagePreviewState,
+} from '../components/AttachmentCard';
 import {
   CATEGORY_LABELS,
   formatInferenceMs,
@@ -9,8 +12,13 @@ import {
 import { compareEarlyWarning } from '../detection/earlyWarning';
 import { maskPrivateDetails } from '../detection/privateDetails';
 import { VyraLoader } from '../components/VyraLoader';
+import {
+  OnDeviceAiControl,
+  type OnDeviceAiControlProps,
+} from '../components/OnDeviceAiControl';
 import { MaskedMessageText } from '../components/MaskedMessageText';
 import { ProtectedMessageGate } from '../components/ProtectedMessageGate';
+import type { AccountLink } from '../linking/types';
 import {
   LANGUAGE_LABELS,
   type Account,
@@ -48,6 +56,49 @@ export interface NewDemoMessageDraft {
   language: LanguageCode;
 }
 
+import type { TelegramImageAttachmentMeta } from '../services/telegramClient';
+
+export interface TelegramInboxControls {
+  token: string;
+  onTokenChange: (next: string) => void;
+  connected: boolean;
+  busy: boolean;
+  error: string | null;
+  joinLink: string | null;
+  botUsername: string | null;
+  liveCount: number;
+  onConnect: () => void;
+  onDisconnect: () => void;
+  onRefresh: () => void;
+  mediaMeta?: Record<string, TelegramImageAttachmentMeta>;
+  mediaPreviews?: Record<string, LiveImagePreviewState>;
+  importedMediaIds?: Set<string>;
+  fingerprintOnlyMediaIds?: Set<string>;
+  importingMediaId?: string | null;
+  importErrors?: Record<string, string>;
+  onLoadImagePreview?: (mediaId: string) => void;
+  onImportImageToCase?: (mediaId: string) => void;
+}
+
+export interface ChatImportInboxControls {
+  busy: boolean;
+  error: string | null;
+  statusMessage: string | null;
+  importedCount: number;
+  warnings: string[];
+  onImportFile: (file: File, selfSenderName?: string) => Promise<void>;
+  onSaveImportedToCase: () => void;
+  onClearImported: () => void;
+}
+
+export interface InboxLeadControls {
+  leads: AccountLink[];
+  activeCaseTitle: string;
+  onAddLeadToActiveCase: (lead: AccountLink) => void;
+  onCreateCaseFromLead: (lead: AccountLink, title: string) => void;
+  onDismissLead: (leadId: string) => void;
+}
+
 interface InboxScreenProps {
   accounts: Account[];
   messages: Message[];
@@ -72,6 +123,10 @@ interface InboxScreenProps {
   onAddDemoMessage?: (draft: NewDemoMessageDraft) => void;
   maskResetEpoch?: number;
   onDetailRevealChange?: (hasRevealed: boolean) => void;
+  telegram?: TelegramInboxControls;
+  chatImport?: ChatImportInboxControls;
+  possibleConnections?: InboxLeadControls;
+  onDeviceAi?: OnDeviceAiControlProps;
 }
 
 interface ThreadSummary {
@@ -100,11 +155,44 @@ export function InboxScreen({
   onAddDemoMessage,
   maskResetEpoch = 0,
   onDetailRevealChange,
+  telegram,
+  chatImport,
+  possibleConnections,
+  onDeviceAi,
 }: InboxScreenProps) {
   const [localViewState, setLocalViewState] = useState<InboxViewState>(
     INITIAL_INBOX_VIEW_STATE
   );
   const [composerOpen, setComposerOpen] = useState(false);
+  const [telegramPanelOpen, setTelegramPanelOpen] = useState(false);
+  const [chatImportOpen, setChatImportOpen] = useState(false);
+  const [chatSelfName, setChatSelfName] = useState('');
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
+  const [revealedLeadKeys, setRevealedLeadKeys] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [confirmingLeadKey, setConfirmingLeadKey] = useState<string | null>(
+    null
+  );
+  const [confirmAction, setConfirmAction] = useState<{
+    leadId: string;
+    kind: 'add_active' | 'create_case';
+    title: string;
+  } | null>(null);
+  const cancelConfirmBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    setRevealedLeadKeys(new Set());
+    setConfirmingLeadKey(null);
+    setConfirmAction(null);
+  }, [maskResetEpoch]);
+
+  useEffect(() => {
+    if (confirmAction) {
+      cancelConfirmBtnRef.current?.focus();
+    }
+    // Only focus Cancel when opening or switching confirmation mode, never while typing title.
+  }, [confirmAction?.leadId, confirmAction?.kind]);
   const [draftText, setDraftText] = useState('');
   const [draftThreadId, setDraftThreadId] = useState('thr-new-test');
   const [draftDirection, setDraftDirection] = useState<'incoming' | 'outgoing'>(
@@ -174,6 +262,17 @@ export function InboxScreen({
         new Date(a.latestMessage.claimedAt).getTime()
     );
   }, [messages, accountById]);
+
+  const simulatedThreads = useMemo(
+    () =>
+      threads.filter(
+        (thread) =>
+          !thread.threadId.startsWith('thr-tg-') &&
+          !thread.threadId.startsWith('thr-imp-') &&
+          thread.messages.every((m) => m.isSimulated)
+      ),
+    [threads]
+  );
 
   const filteredThreads = useMemo(() => {
     const query = activeState.searchQuery.trim().toLowerCase();
@@ -260,9 +359,17 @@ export function InboxScreen({
     if (!cleaned || !onAddDemoMessage) {
       return;
     }
+    const targetThreadId =
+      draftThreadId === 'thr-new-test' ||
+      simulatedThreads.some((t) => t.threadId === draftThreadId)
+        ? draftThreadId
+        : null;
+    if (!targetThreadId) {
+      return;
+    }
     onAddDemoMessage({
       text: cleaned,
-      threadId: draftThreadId,
+      threadId: targetThreadId,
       direction: draftDirection,
       language: draftLanguage,
     });
@@ -407,7 +514,562 @@ export function InboxScreen({
                 {composerOpen ? 'Close message checker' : 'Check a new message'}
               </button>
             )}
+
+            {telegram && (
+              <button
+                type="button"
+                className="btn btn-quiet btn-sm"
+                aria-expanded={telegramPanelOpen}
+                onClick={() => setTelegramPanelOpen((open) => !open)}
+              >
+                {telegram.connected
+                  ? 'Live Telegram (connected)'
+                  : 'Live Telegram (test bot)'}
+              </button>
+            )}
+
+            {chatImport && (
+              <button
+                type="button"
+                className="btn btn-quiet btn-sm"
+                aria-expanded={chatImportOpen}
+                onClick={() => setChatImportOpen((open) => !open)}
+              >
+                {chatImport.importedCount > 0
+                  ? `Import chat (${chatImport.importedCount} loaded)`
+                  : 'Import chat (.txt/.zip)'}
+              </button>
+            )}
+
+            {possibleConnections && (
+              <button
+                type="button"
+                className="btn btn-quiet btn-sm"
+                aria-expanded={connectionsOpen}
+                onClick={() => setConnectionsOpen((open) => !open)}
+              >
+                {possibleConnections.leads.length > 0
+                  ? `Possible connections (Leads only) (${possibleConnections.leads.length})`
+                  : 'Possible connections (Leads only)'}
+              </button>
+            )}
           </div>
+
+          {onDeviceAi && (
+            <div className="mt-3">
+              <OnDeviceAiControl {...onDeviceAi} />
+            </div>
+          )}
+
+          {possibleConnections && connectionsOpen && (
+            <section
+              className="state-panel mt-4"
+              aria-label="Possible connections (Leads only)"
+            >
+              <h3 className="mb-2">Possible connections (Leads only)</h3>
+              <p className="media-placeholder-meta mb-3">
+                Leads only, not proof that separate accounts belong to the same
+                person or are coordinated. Live Telegram messages and Simulated
+                demo messages are never mixed, and ordinary Allow conversations
+                are never saved automatically.
+              </p>
+
+              {possibleConnections.leads.length === 0 ? (
+                <p className="thread-subline">
+                  No possible cross-account leads right now.
+                </p>
+              ) : (
+                <ul className="case-plain-list">
+                  {possibleConnections.leads.map((lead) => {
+                    const accA = accountById.get(lead.accountIds[0]);
+                    const accB = accountById.get(lead.accountIds[1]);
+                    const labelA = accA
+                      ? `${accA.displayName} (${accA.handle})`
+                      : lead.accountIds[0];
+                    const labelB = accB
+                      ? `${accB.displayName} (${accB.handle})`
+                      : lead.accountIds[1];
+                    const strengthLabel =
+                      lead.strength === 'strong'
+                        ? 'Strong lead'
+                        : lead.strength === 'moderate'
+                          ? 'Moderate lead'
+                          : 'Weak lead';
+                    const isLiveLead =
+                      accA?.sourceLabel === 'Live (test bot)' ||
+                      accB?.sourceLabel === 'Live (test bot)';
+                    const sourceBadge = isLiveLead
+                      ? 'Live (test bot)'
+                      : 'Simulated';
+                    const isConfirmingThisLead =
+                      confirmAction?.leadId === lead.id;
+
+                    return (
+                      <li key={lead.id} className="media-placeholder mb-3">
+                        <div className="mb-1" style={{ fontWeight: 700 }}>
+                          {labelA} · {labelB} — {strengthLabel} ({sourceBadge})
+                        </div>
+                        <p className="thread-subline mb-2">
+                          {lead.messageIds.length}{' '}
+                          {lead.messageIds.length === 1 ? 'message' : 'messages'}{' '}
+                          involved. Nothing is saved or merged unless you confirm
+                          below.
+                        </p>
+
+                        <ul className="thread-subline mb-3">
+                          {lead.reasons.map((reason, idx) => {
+                            const reasonKey = `${lead.id}-${reason.type}-${idx}`;
+                            const isRevealed = revealedLeadKeys.has(reasonKey);
+                            const isConfirmingQuote =
+                              confirmingLeadKey === reasonKey;
+
+                            if (reason.isHidden && reason.hiddenDetail) {
+                              return (
+                                <li key={reasonKey} className="mb-1">
+                                  <strong>{reason.label}:</strong>{' '}
+                                  {isRevealed ? (
+                                    <>
+                                      <MaskedMessageText
+                                        text={reason.hiddenDetail}
+                                        resetEpoch={maskResetEpoch}
+                                        onRevealChange={onDetailRevealChange}
+                                      />{' '}
+                                      <button
+                                        type="button"
+                                        className="btn btn-quiet btn-sm"
+                                        onClick={() => {
+                                          setRevealedLeadKeys((prev) => {
+                                            const next = new Set(prev);
+                                            next.delete(reasonKey);
+                                            return next;
+                                          });
+                                        }}
+                                      >
+                                        Hide quote
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <span>{reason.detail}</span>{' '}
+                                      {!isConfirmingQuote ? (
+                                        <button
+                                          type="button"
+                                          className="btn btn-quiet btn-sm"
+                                          onClick={() =>
+                                            setConfirmingLeadKey(reasonKey)
+                                          }
+                                        >
+                                          Show quote
+                                        </button>
+                                      ) : (
+                                        <span
+                                          role="group"
+                                          aria-label="Confirm showing hidden lead quote"
+                                        >
+                                          <button
+                                            type="button"
+                                            autoFocus
+                                            className="btn btn-primary btn-sm"
+                                            onClick={() =>
+                                              setConfirmingLeadKey(null)
+                                            }
+                                          >
+                                            Keep hidden
+                                          </button>{' '}
+                                          <button
+                                            type="button"
+                                            className="btn btn-quiet btn-sm"
+                                            onClick={() => {
+                                              setConfirmingLeadKey(null);
+                                              setRevealedLeadKeys((prev) => {
+                                                const next = new Set(prev);
+                                                next.add(reasonKey);
+                                                return next;
+                                              });
+                                            }}
+                                          >
+                                            Show message
+                                          </button>
+                                        </span>
+                                      )}
+                                    </>
+                                  )}
+                                </li>
+                              );
+                            }
+
+                            return (
+                              <li key={reasonKey} className="mb-1">
+                                <strong>{reason.label}:</strong> {reason.detail}
+                              </li>
+                            );
+                          })}
+                        </ul>
+
+                        {!isConfirmingThisLead ? (
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() =>
+                                setConfirmAction({
+                                  leadId: lead.id,
+                                  kind: 'add_active',
+                                  title: '',
+                                })
+                              }
+                            >
+                              Add to active case
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-quiet btn-sm"
+                              onClick={() =>
+                                setConfirmAction({
+                                  leadId: lead.id,
+                                  kind: 'create_case',
+                                  title: isLiveLead
+                                    ? `Live Telegram lead (${accA?.handle ?? lead.accountIds[0]}, ${accB?.handle ?? lead.accountIds[1]})`
+                                    : `Linked lead (${accA?.handle ?? lead.accountIds[0]}, ${accB?.handle ?? lead.accountIds[1]})`,
+                                })
+                              }
+                            >
+                              Create new case
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-quiet btn-sm"
+                              onClick={() =>
+                                possibleConnections.onDismissLead(lead.id)
+                              }
+                            >
+                              Dismiss
+                            </button>
+                          </div>
+                        ) : confirmAction.kind === 'add_active' ? (
+                          <div
+                            className="media-placeholder"
+                            role="group"
+                            aria-label="Confirm adding lead to active case"
+                          >
+                            <p className="thread-subline mb-2">
+                              Add {lead.messageIds.length}{' '}
+                              {lead.messageIds.length === 1
+                                ? 'message'
+                                : 'messages'}{' '}
+                              from this lead to &ldquo;
+                              {possibleConnections.activeCaseTitle}&rdquo;? Only
+                              these messages will be saved and encrypted (no
+                              silent account merge).
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                ref={cancelConfirmBtnRef}
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                onClick={() => setConfirmAction(null)}
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-quiet btn-sm"
+                                onClick={() => {
+                                  setConfirmAction(null);
+                                  possibleConnections.onAddLeadToActiveCase(
+                                    lead
+                                  );
+                                }}
+                              >
+                                Confirm add to case
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div
+                            className="media-placeholder"
+                            role="group"
+                            aria-label="Confirm creating new case from lead"
+                          >
+                            <p className="thread-subline mb-2">
+                              Create a separate new case with{' '}
+                              {lead.messageIds.length}{' '}
+                              {lead.messageIds.length === 1
+                                ? 'message'
+                                : 'messages'}{' '}
+                              from this lead? Existing cases will not be changed
+                              or merged.
+                            </p>
+                            <div className="filter-field mb-2">
+                              <label
+                                htmlFor={`new-case-title-${lead.id}`}
+                                className="filter-label"
+                              >
+                                New case title
+                              </label>
+                              <input
+                                id={`new-case-title-${lead.id}`}
+                                type="text"
+                                className="field-input"
+                                value={confirmAction.title}
+                                onChange={(e) =>
+                                  setConfirmAction((prev) =>
+                                    prev
+                                      ? { ...prev, title: e.target.value }
+                                      : null
+                                  )
+                                }
+                              />
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                ref={cancelConfirmBtnRef}
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                onClick={() => setConfirmAction(null)}
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-quiet btn-sm"
+                                disabled={!confirmAction.title.trim()}
+                                onClick={() => {
+                                  const chosenTitle =
+                                    confirmAction.title.trim();
+                                  setConfirmAction(null);
+                                  possibleConnections.onCreateCaseFromLead(
+                                    lead,
+                                    chosenTitle
+                                  );
+                                }}
+                              >
+                                Confirm create case
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          )}
+
+          {telegram && telegramPanelOpen && (
+            <div
+              className="state-panel mt-4"
+              aria-label="Live Telegram test-bot relay"
+            >
+              <h3 className="mb-2">Live Telegram (test bot)</h3>
+              <p className="media-placeholder-meta mb-2">
+                This read-only test bot receives incoming messages only. It
+                cannot see your own replies on Telegram, including messages
+                asking someone to stop or expressing discomfort. Therefore,
+                post-refusal warnings and discomfort-based checks do not run
+                automatically for Telegram conversations.{' '}
+                <strong>Hold hides a message inside VYRA only, not in Telegram.</strong>
+              </p>
+              <p className="thread-subline mb-2">
+                Read-only long polling for text messages and JPEG, PNG, or WebP
+                image attachments (no auto-download) on 127.0.0.1:8002.
+                Without the local relay token, no live messages are shown.
+              </p>
+
+              <div className="filter-field mb-3">
+                <label htmlFor="tg-relay-token" className="filter-label">
+                  Local relay token
+                </label>
+                <input
+                  id="tg-relay-token"
+                  type="password"
+                  autoComplete="off"
+                  className="field-input"
+                  value={telegram.token}
+                  onChange={(e) => telegram.onTokenChange(e.target.value)}
+                  placeholder="Paste token printed when telegram_relay.py started"
+                />
+                <p className="thread-subline mt-1">
+                  Kept in memory only; cleared on Quick hide or auto-lock. Start:{' '}
+                  <code>
+                    backend\.venv\Scripts\uvicorn telegram_relay:get_default_app --factory --app-dir backend --host 127.0.0.1 --port 8002
+                  </code>
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 mb-2">
+                {!telegram.connected ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={telegram.busy || !telegram.token.trim()}
+                    onClick={telegram.onConnect}
+                  >
+                    {telegram.busy ? 'Connecting...' : 'Connect'}
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={telegram.busy}
+                      onClick={telegram.onRefresh}
+                    >
+                      {telegram.busy ? 'Checking...' : 'Check now'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-quiet btn-sm"
+                      onClick={telegram.onDisconnect}
+                    >
+                      Disconnect
+                    </button>
+                  </>
+                )}
+                {telegram.connected && (
+                  <span className="thread-subline">
+                    Live (test bot) · {telegram.liveCount}{' '}
+                    {telegram.liveCount === 1 ? 'message' : 'messages'} received
+                  </span>
+                )}
+              </div>
+
+              {telegram.connected && telegram.joinLink && (
+                <div className="media-placeholder mt-2" role="status">
+                  <p className="media-placeholder-title">Join link (private chat only)</p>
+                  <p className="media-placeholder-meta">
+                    <a
+                      href={telegram.joinLink}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {telegram.joinLink}
+                    </a>
+                  </p>
+                  <p className="thread-subline mt-1">
+                    Send /start with this code in a private chat to join until
+                    the relay stops. Group chats, wrong codes, and /start
+                    messages are dropped.
+                  </p>
+                </div>
+              )}
+
+              {telegram.error && (
+                <p
+                  className="media-placeholder-meta mt-2"
+                  role="alert"
+                  style={{ color: 'var(--color-danger)' }}
+                >
+                  {telegram.error}
+                </p>
+              )}
+            </div>
+          )}
+
+          {chatImport && chatImportOpen && (
+            <div
+              className="state-panel mt-4"
+              role="region"
+              aria-label="Import WhatsApp chat export"
+            >
+              <h3 className="mb-2">Import chat export (.txt or .zip)</h3>
+              <p className="media-placeholder-meta mb-3">
+                Processed locally on this device only. Nothing is uploaded.
+                Embedded media files inside .zip exports are never auto-opened
+                or auto-uploaded. Provenance is recorded as Imported from relay
+                or export (IMPORTED_EXPORT), which is not proof of authenticity.
+              </p>
+
+              <div className="inbox-filters mb-3">
+                <div className="filter-field">
+                  <label htmlFor="chat-import-self" className="filter-label">
+                    Your name in chat (optional, marks outgoing replies)
+                  </label>
+                  <input
+                    id="chat-import-self"
+                    type="text"
+                    className="field-input"
+                    value={chatSelfName}
+                    onChange={(e) => setChatSelfName(e.target.value)}
+                    placeholder="e.g. Meera"
+                  />
+                </div>
+                <div className="filter-field">
+                  <label htmlFor="chat-import-file" className="filter-label">
+                    Chat export file (.txt or .zip)
+                  </label>
+                  <input
+                    id="chat-import-file"
+                    type="file"
+                    accept=".txt,.zip,text/plain,application/zip"
+                    disabled={chatImport.busy}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      void chatImport.onImportFile(
+                        file,
+                        chatSelfName.trim() || undefined
+                      );
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
+              </div>
+
+              {chatImport.statusMessage && (
+                <p
+                  className="media-placeholder-meta mb-2"
+                  role="status"
+                  style={{ color: 'var(--text)' }}
+                >
+                  {chatImport.statusMessage}
+                </p>
+              )}
+
+              {chatImport.warnings.length > 0 && (
+                <ul className="case-plain-list mb-2">
+                  {chatImport.warnings.map((w, idx) => (
+                    <li
+                      key={`imp-warn-${idx}`}
+                      className="media-placeholder-meta"
+                    >
+                      {w}
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {chatImport.error && (
+                <p
+                  className="media-placeholder-meta mb-2"
+                  role="alert"
+                  style={{ color: 'var(--color-danger)' }}
+                >
+                  {chatImport.error}
+                </p>
+              )}
+
+              {chatImport.importedCount > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={chatImport.onSaveImportedToCase}
+                  >
+                    Save imported messages to case
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-quiet btn-sm"
+                    onClick={chatImport.onClearImported}
+                  >
+                    Clear unsaved import
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {onAddDemoMessage && composerOpen && (
             <form
@@ -449,7 +1111,7 @@ export function InboxScreen({
                     onChange={(e) => setDraftThreadId(e.target.value)}
                   >
                     <option value="thr-new-test">New test sender</option>
-                    {threads.map((thread) => (
+                    {simulatedThreads.map((thread) => (
                       <option key={thread.threadId} value={thread.threadId}>
                         {thread.primaryAccount.displayName} (
                         {thread.primaryAccount.handle})
@@ -604,6 +1266,9 @@ export function InboxScreen({
                           </div>
 
                           <div className="thread-subline">
+                            {thread.primaryAccount.sourceLabel
+                              ? `${thread.primaryAccount.sourceLabel} · `
+                              : ''}
                             {thread.primaryAccount.handle} ·{' '}
                             {thread.messages.length}{' '}
                             {thread.messages.length === 1
@@ -623,7 +1288,11 @@ export function InboxScreen({
                               ?.action === 'hold' &&
                             !releasedMessageIds?.has(thread.latestMessage.id)
                               ? 'Held in Protected View (Rule-based).'
-                              : maskPrivateDetails(thread.latestMessage.text)}
+                              : thread.latestMessage.text.trim().length > 0
+                                ? maskPrivateDetails(thread.latestMessage.text)
+                                : thread.latestMessage.mediaIds.length > 0
+                                  ? 'Image attachment'
+                                  : ''}
                           </p>
 
                           {(savedCount > 0 ||
@@ -790,6 +1459,11 @@ export function InboxScreen({
                               <span className="message-handle">
                                 {sender?.handle ?? msg.accountId}
                               </span>
+                              {msg.sourceLabel ? (
+                                <span className="message-handle">
+                                  {' '}· {msg.sourceLabel}
+                                </span>
+                              ) : null}
                             </span>
                             <span className="message-claimed-time">
                               Claimed: {formatFullTime(msg.claimedAt)}
@@ -838,24 +1512,81 @@ export function InboxScreen({
                               )}
 
                               {detection && !isHeld && renderDetectionLine(detection)}
+                              {detection?.aiSignal &&
+                                detection.aiSignal.status !== 'unavailable' &&
+                                !isHeld && (
+                                  <p
+                                    className="message-meta-inline"
+                                    style={{
+                                      margin: '4px 0 6px',
+                                      color: 'var(--muted)',
+                                      fontSize: '12px',
+                                    }}
+                                  >
+                                    On-device AI ({detection.aiSignal.runtime.toUpperCase()}
+                                    {' · '}
+                                    {detection.aiSignal.status === 'possible_signal'
+                                      ? 'possible lead'
+                                      : detection.aiSignal.status === 'no_sign'
+                                        ? 'no sign'
+                                        : 'inconclusive'}
+                                    ): {detection.aiCooperation?.summary ?? detection.aiSignal.explanation}
+                                  </p>
+                                )}
 
-                              <MaskedMessageText
-                                text={msg.text}
-                                resetEpoch={maskResetEpoch}
-                                onRevealChange={onDetailRevealChange}
-                                className={`message-body ${scriptClassForLanguage(
-                                  msg.language
-                                )}`}
-                                lang={htmlLangForLanguage(msg.language)}
-                              />
-
-                              {attachedMedia.map((item) => (
-                                <AttachmentCard
-                                  key={item.id}
-                                  item={item}
+                              {msg.text.trim().length > 0 && (
+                                <MaskedMessageText
+                                  text={msg.text}
                                   resetEpoch={maskResetEpoch}
+                                  onRevealChange={onDetailRevealChange}
+                                  className={`message-body ${scriptClassForLanguage(
+                                    msg.language
+                                  )}`}
+                                  lang={htmlLangForLanguage(msg.language)}
                                 />
-                              ))}
+                              )}
+
+                              {attachedMedia.map((item) => {
+                                const tgMeta = telegram?.mediaMeta?.[item.id];
+                                const liveImage =
+                                  tgMeta &&
+                                  telegram?.onLoadImagePreview &&
+                                  telegram?.onImportImageToCase
+                                    ? {
+                                        availability: tgMeta.status,
+                                        reason: tgMeta.reason,
+                                        preview:
+                                          telegram.mediaPreviews?.[item.id] ?? {
+                                            status: 'idle' as const,
+                                          },
+                                        isImported:
+                                          telegram.importedMediaIds?.has(
+                                            item.id
+                                          ) ?? false,
+                                        fingerprintOnly:
+                                          telegram.fingerprintOnlyMediaIds?.has(
+                                            item.id
+                                          ) ?? false,
+                                        isImporting:
+                                          telegram.importingMediaId === item.id,
+                                        importError:
+                                          telegram.importErrors?.[item.id] ??
+                                          null,
+                                        onLoadPreview: () =>
+                                          telegram.onLoadImagePreview!(item.id),
+                                        onImportToCase: () =>
+                                          telegram.onImportImageToCase!(item.id),
+                                      }
+                                    : undefined;
+                                return (
+                                  <AttachmentCard
+                                    key={item.id}
+                                    item={item}
+                                    resetEpoch={maskResetEpoch}
+                                    liveImage={liveImage}
+                                  />
+                                );
+                              })}
                             </>
                           )}
 

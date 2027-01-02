@@ -148,7 +148,7 @@ describe('VYRA locked intro and restyled screens', () => {
 
     await user.click(within(nav).getByRole('button', { name: /Evidence/i }));
     expect(
-      screen.getAllByText(/Held in Protected View/i).length
+      (await screen.findAllByText(/Held in Protected View/i, {}, { timeout: 5000 })).length
     ).toBeGreaterThan(0);
 
     // Floating Quick hide switches to neutral Notes screen and updates title
@@ -401,7 +401,11 @@ describe('VYRA locked intro and restyled screens', () => {
       within(linksSection).getByRole('button', { name: 'Open attack graph' })
     );
     expect(
-      screen.getByRole('heading', { level: 1, name: 'Attack graph' })
+      await screen.findByRole(
+        'heading',
+        { level: 1, name: 'Attack graph' },
+        { timeout: 5000 }
+      )
     ).toBeInTheDocument();
     expect(screen.getByLabelText('Graph legend')).toHaveTextContent(
       /Sent \/ attached \(structural\)/i
@@ -462,7 +466,11 @@ describe('VYRA locked intro and restyled screens', () => {
     // Option B: open separate verifier page from inside Evidence (no server public key field)
     await user.click(screen.getByRole('button', { name: 'Open verifier' }));
     expect(
-      screen.getByRole('heading', { level: 1, name: 'Verify evidence pack' })
+      await screen.findByRole(
+        'heading',
+        { level: 1, name: 'Verify evidence pack' },
+        { timeout: 5000 }
+      )
     ).toBeInTheDocument();
     expect(
       screen.getByLabelText(/Expected signer fingerprint/i)
@@ -490,7 +498,11 @@ describe('VYRA locked intro and restyled screens', () => {
       );
 
       expect(
-        screen.getByRole('heading', { level: 1, name: 'Complaint helper' })
+        await screen.findByRole(
+          'heading',
+          { level: 1, name: 'Complaint helper' },
+          { timeout: 5000 }
+        )
       ).toBeInTheDocument();
       const whatNow = screen.getByLabelText('What now?');
       expect(whatNow).toHaveTextContent('1930');
@@ -644,7 +656,11 @@ describe('VYRA locked intro and restyled screens', () => {
       );
 
       expect(
-        screen.getByRole('heading', { level: 1, name: 'Optional AI case review' })
+        await screen.findByRole(
+          'heading',
+          { level: 1, name: 'Optional AI case review' },
+          { timeout: 5000 }
+        )
       ).toBeInTheDocument();
       expect(
         screen.getByText(/may miss names, especially nicknames and Hindi or Telugu spellings/i)
@@ -799,5 +815,53 @@ describe('VYRA locked intro and restyled screens', () => {
     expect(
       screen.getByText('Reading evidence record metadata.')
     ).toBeInTheDocument();
+  });
+
+  it('supports direct hash navigation to lazy-loaded secondary screens', async () => {
+    const publicHashes = [
+      { hash: '#verify', heading: 'Verify evidence pack' },
+      { hash: '#complaint', heading: 'Complaint helper' },
+      { hash: '#graph', heading: 'Attack graph' },
+      { hash: '#demo', heading: 'Demo walkthrough' },
+    ] as const;
+
+    for (const { hash, heading } of publicHashes) {
+      window.location.hash = hash;
+      const { unmount } = render(<App requireAuthOverride />);
+      expect(
+        await screen.findByRole(
+          'heading',
+          { level: 1, name: heading },
+          { timeout: 5000 }
+        )
+      ).toBeInTheDocument();
+      unmount();
+    }
+
+    // #ai-review requires authentication when Firebase auth is configured
+    window.location.hash = '#ai-review';
+    const unauthMount = render(<App requireAuthOverride />);
+    expect(
+      screen.queryByRole('heading', {
+        level: 1,
+        name: 'Optional AI case review',
+      })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Enter VYRA ↗' })
+    ).toBeInTheDocument();
+    unauthMount.unmount();
+
+    // #ai-review opens directly when auth is not required / user is authenticated
+    window.location.hash = '#ai-review';
+    const authMount = render(<App requireAuthOverride={false} />);
+    expect(
+      await screen.findByRole(
+        'heading',
+        { level: 1, name: 'Optional AI case review' },
+        { timeout: 5000 }
+      )
+    ).toBeInTheDocument();
+    authMount.unmount();
   });
 });
